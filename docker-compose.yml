@@ -1,0 +1,13 @@
+services:
+  beauty-ghostfolio:
+    build: .
+    container_name: beauty-ghostfolio
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8500}:8500"
+    environment:
+      - BEAUTY_CONFIG_FILE=/app/config.local.yaml
+      - SQLITE_PATH=/app/data/beauty_ghostfolio.db
+    volumes:
+      - ./config.local.yaml:/app/config.local.yaml:ro
+      - ./data:/app/data

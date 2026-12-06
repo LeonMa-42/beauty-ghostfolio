@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Beauty Ghostfolio · 投资组合增强分析看板</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+</head>
+<body>
+  <div class="bg-glow" aria-hidden="true"></div>
+
+  <header class="topbar-wrap">
+    <div class="topbar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">BG</div>
+        <div>
+          <h1>Beauty Ghostfolio</h1>
+          <p class="subtitle">每日盈亏 · 键值对维度分析 · 底层持仓穿透</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="statusBadge" class="status-badge">就绪</span>
+        <button id="themeToggleBtn" class="btn btn-icon" type="button" title="切换深浅主题">🌙</button>
+        <button id="refreshAllBtn" class="btn btn-icon" type="button" title="刷新数据">↻<span class="hide-xs"> 刷新</span></button>
+        <button id="openSettingsBtn" class="btn btn-primary-soft" type="button" title="基础数据与维度管理">
+          <span>⚙️</span><span class="hide-xs"> 管理</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    <!-- Desktop Top Navigation -->
+    <nav class="tabs desktop-tabs" role="tablist">
+      <button class="tab active" data-tab="pnl" type="button">📈 概览与每日盈亏</button>
+      <button class="tab" data-tab="distribution" type="button">🍩 资产分布</button>
+      <button class="tab" data-tab="lookthrough" type="button">🔍 底层持仓穿透</button>
+      <button class="tab" data-tab="custom" type="button">✨ 自定义维度出图</button>
+    </nav>
+
+    <main class="content">
+      <!-- Tab 1: 概览与每日盈亏 -->
+      <section id="tab-pnl" class="tab-panel active">
+        <div class="kpi-grid" id="kpiGrid"></div>
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>每日盈亏与累计收益曲线</h2>
+              <p class="muted" id="pnlMeta">绿色代表盈利，红色代表亏损 · 基于 Ghostfolio 净值曲线与交易净现金流</p>
+            </div>
+            <div class="seg-group" id="pnlRangeGroup">
+              <button class="seg-btn" data-range="1m" type="button">1月</button>
+              <button class="seg-btn" data-range="3m" type="button">3月</button>
+              <button class="seg-btn" data-range="6m" type="button">6月</button>
+              <button class="seg-btn" data-range="ytd" type="button">今年</button>
+              <button class="seg-btn active" data-range="1y" type="button">1年</button>
+              <button class="seg-btn" data-range="max" type="button">全部</button>
+            </div>
+          </div>
+          <div id="dailyPnlChart" class="chart-box-lg"></div>
+        </div>
+      </section>
+
+      <!-- Tab 2: 资产分布 -->
+      <section id="tab-distribution" class="tab-panel">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>资产分布统计</h2>
+              <p class="muted" id="distMeta">支持直接按自定义键值对维度分组统计</p>
+            </div>
+            <div class="controls-row">
+              <label>分组维度
+                <select id="distDimension"></select>
+              </label>
+              <label>统计指标
+                <select id="distMetric">
+                  <option value="market_value">当前市值</option>
+                  <option value="investment">投入本金</option>
+                  <option value="net_performance">累计盈亏</option>
+                  <option value="dividend">累计分红</option>
+                </select>
+              </label>
+            </div>
+          </div>
+          <div class="split-grid">
+            <div id="distChart" class="chart-box"></div>
+            <div class="table-wrap">
+              <table class="data-table" id="distTable">
+                <thead>
+                  <tr>
+                    <th>分组项</th>
+                    <th class="num">当前市值</th>
+                    <th class="num">占比</th>
+                    <th class="num">累计盈亏</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 3: 底层持仓穿透 -->
+      <section id="tab-lookthrough" class="tab-panel">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>底层持仓穿透分布</h2>
+              <p class="muted">自动合并美股 ETF、A 股场内外基金（同花顺扶摇）及手动权重配置</p>
+            </div>
+            <div class="controls-row">
+              <label>按基金维度筛选
+                <select id="ltDimFilter">
+                  <option value="">不限维度</option>
+                </select>
+              </label>
+              <label>筛选值
+                <select id="ltOptFilter" disabled>
+                  <option value="">全部</option>
+                </select>
+              </label>
+              <label class="checkbox-label">
+                <input type="checkbox" id="ltNormalize" />
+                仅按已披露重仓归一化
+              </label>
+              <button id="ltRefreshBtn" class="btn btn-primary btn-sm" type="button">刷新扶摇数据</button>
+            </div>
+          </div>
+          <div class="split-grid">
+            <div id="ltChart" class="chart-box"></div>
+            <div class="table-wrap">
+              <table class="data-table" id="ltTable">
+                <thead>
+                  <tr>
+                    <th>底层标的</th>
+                    <th>代码</th>
+                    <th class="num">穿透市值</th>
+                    <th class="num">占比</th>
+                    <th>来源基金</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>各基金穿透数据源覆盖情况</h3>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table" id="ltSourceTable">
+              <thead>
+                <tr>
+                  <th>基金名称</th>
+                  <th>Symbol</th>
+                  <th>thscode</th>
+                  <th>穿透来源</th>
+                  <th class="num">成分数</th>
+                  <th class="num">披露权重</th>
+                  <th class="num">当前市值</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 4: 自定义维度出图 -->
+      <section id="tab-custom" class="tab-panel">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>自定义维度实时出图器</h2>
+              <p class="muted">自由组合任意自定义维度、内置维度、统计指标与图表类型</p>
+            </div>
+          </div>
+          <div class="builder-bar">
+            <label>统计维度
+              <select id="customDimension"></select>
+            </label>
+            <label>统计指标
+              <select id="customMetric">
+                <option value="market_value">当前市值</option>
+                <option value="net_performance">累计盈亏</option>
+                <option value="net_performance_percent">收益率 (%)</option>
+                <option value="investment">投入本金</option>
+                <option value="dividend">累计分红</option>
+              </select>
+            </label>
+            <label>图表类型
+              <select id="customChartType">
+                <option value="donut">环形图</option>
+                <option value="pie">饼图</option>
+                <option value="bar">柱状图</option>
+                <option value="treemap">矩形树图</option>
+              </select>
+            </label>
+            <label>过滤维度
+              <select id="customFilterDim">
+                <option value="">不限</option>
+              </select>
+            </label>
+            <label>过滤值
+              <select id="customFilterOpt" disabled>
+                <option value="">全部</option>
+              </select>
+            </label>
+            <button id="customRunBtn" class="btn btn-primary" type="button">立即生成</button>
+          </div>
+          <div class="split-grid">
+            <div id="customChart" class="chart-box"></div>
+            <div class="table-wrap">
+              <table class="data-table" id="customTable">
+                <thead>
+                  <tr>
+                    <th>维度项</th>
+                    <th class="num">指标值</th>
+                    <th class="num">占比</th>
+                    <th class="num">当前市值</th>
+                    <th class="num">收益率</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Mobile Bottom Navigation Bar -->
+  <nav class="mobile-bottom-nav" aria-label="移动端主导航">
+    <button class="mnav-btn active" data-tab="pnl" type="button">
+      <span class="mnav-icon">📈</span><span>盈亏</span>
+    </button>
+    <button class="mnav-btn" data-tab="distribution" type="button">
+      <span class="mnav-icon">🍩</span><span>分布</span>
+    </button>
+    <button class="mnav-btn" data-tab="lookthrough" type="button">
+      <span class="mnav-icon">🔍</span><span>穿透</span>
+    </button>
+    <button class="mnav-btn" data-tab="custom" type="button">
+      <span class="mnav-icon">✨</span><span>出图</span>
+    </button>
+  </nav>
+
+  <!-- 右上角「管理」抽屉：键值对维度管理 & 表格分列打标 & 系统配置 -->
+  <div id="settingsModal" class="drawer-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="drawer-panel">
+      <div class="drawer-header">
+        <div>
+          <h2>⚙️ 基础数据与维度管理</h2>
+          <p class="muted">维护账户/基金键值对维度、按列打标、穿透映射与系统缓存</p>
+        </div>
+        <button id="closeSettingsBtn" class="btn btn-secondary btn-sm" type="button">关闭</button>
+      </div>
+
+      <div class="drawer-subtabs" role="tablist">
+        <button class="subtab active" data-subtab="dimensions" type="button">维度与选项</button>
+        <button class="subtab" data-subtab="accounts" type="button">账户打标</button>
+        <button class="subtab" data-subtab="symbols" type="button">基金打标与穿透</button>
+        <button class="subtab" data-subtab="system" type="button">系统与缓存</button>
+      </div>
+
+      <div class="drawer-body">
+        <!-- Subtab 1: 维度与选项 CRUD -->
+        <div id="subtab-dimensions" class="subtab-panel active">
+          <form id="createDimForm" class="inline-form card-sub">
+            <label>新维度名称 (Key)
+              <input type="text" id="newDimName" placeholder="如：账户所属人、追踪标的、币种" required />
+            </label>
+            <label>适用范围
+              <select id="newDimScope">
+                <option value="symbol">基金 / 标的维度</option>
+                <option value="account">账户维度</option>
+              </select>
+            </label>
+            <label>选择模式
+              <select id="newDimMode">
+                <option value="single">单选（互斥，推荐）</option>
+                <option value="multi">多选</option>
+              </select>
+            </label>
+            <label>备注
+              <input type="text" id="newDimDesc" placeholder="可选说明" />
+            </label>
+            <button class="btn btn-primary" type="submit">新建维度</button>
+          </form>
+
+          <div class="scope-filter-bar">
+            <span>查看范围：</span>
+            <button class="btn btn-sm active" data-dim-filter="all" type="button">全部维度</button>
+            <button class="btn btn-sm" data-dim-filter="symbol" type="button">基金维度</button>
+            <button class="btn btn-sm" data-dim-filter="account" type="button">账户维度</button>
+          </div>
+          <div id="dimensionsList" class="dim-cards-grid"></div>
+        </div>
+
+        <!-- Subtab 2: 账户分列打标 -->
+        <div id="subtab-accounts" class="subtab-panel">
+          <div class="batch-bar">
+            <input type="text" id="accountSearchInput" placeholder="搜索账户名称或币种..." />
+            <div class="batch-actions">
+              <select id="batchAccDimSelect"></select>
+              <select id="batchAccOptSelect"></select>
+              <button id="batchAccSetBtn" class="btn btn-primary btn-sm" type="button">批量设置</button>
+              <button id="batchAccClearBtn" class="btn btn-secondary btn-sm" type="button">批量清空</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table" id="accountDimsTable">
+              <thead></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Subtab 3: 基金分列打标与穿透 -->
+        <div id="subtab-symbols" class="subtab-panel">
+          <div class="batch-bar">
+            <input type="text" id="symbolSearchInput" placeholder="搜索基金名称、Symbol 或 thscode..." />
+            <div class="batch-actions">
+              <select id="batchSymDimSelect"></select>
+              <select id="batchSymOptSelect"></select>
+              <button id="batchSymSetBtn" class="btn btn-primary btn-sm" type="button">批量设置</button>
+              <button id="batchSymClearBtn" class="btn btn-secondary btn-sm" type="button">批量清空</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table" id="symbolDimsTable">
+              <thead></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Subtab 4: 系统与缓存 -->
+        <div id="subtab-system" class="subtab-panel">
+          <div class="sys-grid" id="systemStatusGrid"></div>
+          <div class="card-sub" style="margin-top:14px">
+            <h3>维护操作</h3>
+            <p class="muted">清理本地接口缓存后，下次查看底层持仓穿透将重新向同花顺扶摇拉取最新披露持仓。</p>
+            <div class="btn-group" style="margin-top:10px">
+              <button id="clearFuyaoCacheBtn" class="btn btn-secondary" type="button">清理扶摇持仓缓存</button>
+              <button id="clearAllCacheBtn" class="btn btn-danger" type="button">清理全部本地缓存</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 编辑维度弹窗 -->
+  <div id="editDimModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>编辑维度</h3>
+        <button id="closeEditDimModal" class="btn btn-sm btn-secondary" type="button">关闭</button>
+      </div>
+      <div class="form-stack">
+        <label>维度名称
+          <input type="text" id="editDimName" />
+        </label>
+        <label>选择模式
+          <select id="editDimMode">
+            <option value="single">单选（互斥）</option>
+            <option value="multi">多选</option>
+          </select>
+        </label>
+        <label>备注
+          <input type="text" id="editDimDesc" />
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button id="saveEditDimBtn" class="btn btn-primary" type="button">保存修改</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 编辑选项值弹窗 -->
+  <div id="editOptModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>编辑选项值</h3>
+        <button id="closeEditOptModal" class="btn btn-sm btn-secondary" type="button">关闭</button>
+      </div>
+      <div class="form-stack">
+        <label>选项值名称
+          <input type="text" id="editOptValue" />
+        </label>
+        <label>颜色
+          <input type="color" id="editOptColor" />
+        </label>
+        <label>备注
+          <input type="text" id="editOptDesc" />
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button id="saveEditOptBtn" class="btn btn-primary" type="button">保存修改</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 手动配置底层持仓弹窗 -->
+  <div id="manualModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="manualModalTitle">编辑手动穿透持仓</h3>
+        <button id="closeManualModal" class="btn btn-sm btn-secondary" type="button">关闭</button>
+      </div>
+      <p class="muted">每行格式：<code>标的代码,名称,权重(0~1或百分比)</code>，例如：<code>AAPL,Apple Inc,0.072</code></p>
+      <textarea id="manualHoldingsText" rows="10" placeholder="AAPL,Apple Inc,0.072&#10;MSFT,Microsoft,0.068"></textarea>
+      <div class="modal-footer">
+        <button id="saveManualHoldingsBtn" class="btn btn-primary" type="button">保存权重</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,92 @@
+@import "tailwindcss";
+
+:root {
+  /* Monarch Money 暖调编辑部杂志风核心变量 */
+  --bg-paper: #FBF9F5;
+  --bg-card: #FFFFFF;
+  --bg-card-subtle: #F5F2EB;
+  --bg-hover: #EFECE3;
+  --border-warm: #E6E2D8;
+  --border-warm-strong: #D5CFC2;
+
+  --text-primary: #1C1917;
+  --text-secondary: #78716C;
+  --text-muted: #A8A29E;
+
+  /* 莫兰迪大地色系 */
+  --morandi-sage: #5B7A68;
+  --morandi-terracotta: #C27D60;
+  --morandi-slate: #4A5D6E;
+  --morandi-sand: #D4B483;
+  --morandi-plum: #7D6E83;
+
+  /* 涨跌柔和色阶（陶土砖红 & 鼠尾草绿） */
+  --brick-1: #F9ECE8;
+  --brick-2: #EED3CA;
+  --brick-3: #D99B89;
+  --brick-4: #C26D5A;
+
+  --sage-1: #ECF2EE;
+  --sage-2: #D3E1D8;
+  --sage-3: #8FA999;
+  --sage-4: #5B7A68;
+
+  --font-serif-editorial: "Newsreader", "Playfair Display", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  --font-sans-ui: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+  border-color: var(--border-warm);
+}
+
+html {
+  scrollbar-gutter: stable;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-paper);
+  color: var(--text-primary);
+  font-family: var(--font-sans-ui);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* 衬线体标题与核心总资产金额 */
+.font-editorial {
+  font-family: var(--font-serif-editorial);
+}
+
+/* 全站金额与百分比强制开启等宽数字对齐 */
+.tabular-nums,
+[data-numeric="true"] {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* 编辑部暖调卡片基础规范：无重阴影、1px 暖灰描边、24px–28px 大留白 */
+.editorial-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-warm);
+  border-radius: 16px;
+  padding: 26px 28px;
+  box-shadow: none;
+}
+
+.editorial-card-subtle {
+  background-color: var(--bg-card-subtle);
+  border: 1px solid var(--border-warm);
+  border-radius: 16px;
+  padding: 24px 26px;
+  box-shadow: none;
+}
+
+@media (max-width: 640px) {
+  .editorial-card,
+  .editorial-card-subtle {
+    padding: 20px;
+  }
+}

@@ -1,0 +1,23 @@
+# 可提交到 Git 的配置模板（不包含真实密码与密钥）
+# 本地开发或部署时请复制本文件为 config.local.yaml 并填写真实连接信息
+
+database:
+  host: "127.0.0.1"
+  port: 5432
+  dbname: "ghostfoliodb"
+  user: "ghostfoliouser"
+  password: "CHANGE_ME"
+
+ghostfolio:
+  base_url: "http://127.0.0.1:3333"
+  access_token: "CHANGE_ME_ACCESS_TOKEN"
+
+fuyao:
+  base_url: "https://fuyao.aicubes.cn"
+  api_key: "CHANGE_ME_FUYAO_API_KEY"
+  cache_ttl_hours: 24
+
+app:
+  port: 8500
+  sqlite_path: "./data/beauty_ghostfolio.db"
+  debug: true

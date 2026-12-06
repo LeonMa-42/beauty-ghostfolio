@@ -1,0 +1,44 @@
+# Git & CI
+.git
+.gitignore
+.github
+
+# Local sensitive config files (NEVER bake into image)
+config.local.yaml
+config.local.yml
+.env
+.env.*
+!.env.example
+
+# Runtime data & local databases
+data
+*.db
+*.sqlite
+*.sqlite3
+*.log
+
+# Python environments & caches
+.venv
+venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# Frontend local dependencies & build artifacts (built inside Docker stage 1)
+frontend/node_modules
+frontend/dist
+frontend/.vite
+
+# Docs, tests & helper scripts not needed in container
+README.md
+docker-compose.yml
+tests
+scripts
+
+# IDE & OS files
+.vscode
+.idea
+.DS_Store
+Thumbs.db

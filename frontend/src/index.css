@@ -84,9 +84,19 @@ body {
   box-shadow: none;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 767px) {
   .editorial-card,
   .editorial-card-subtle {
-    padding: 20px;
+    padding: 16px;
+    border-radius: 14px;
   }
+}
+
+/* 隐藏横向胶囊条的滚动条但保留触控滑动 */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }

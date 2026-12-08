@@ -3,6 +3,7 @@ import type * as echarts from "echarts";
 import { ChevronDown, ChevronUp, Layers, Settings2 } from "lucide-react";
 import { analyticsApi } from "@/lib/api";
 import { useAppPreferences } from "@/contexts/AppPreferencesContext";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { EChartBox } from "@/components/charts/EChartBox";
 import { FundHoldingsManagerDrawer } from "@/components/dashboard/FundHoldingsManagerDrawer";
 import { EDITORIAL_TOKENS } from "@/lib/echartsTheme";
@@ -31,8 +32,10 @@ function truncateLabel(text: string, maxLen = 13): string {
 
 export function StockLookthroughCard() {
   const { controllerId, privacyMode, dataVersion } = useAppPreferences();
+  const isMobile = useIsMobile();
 
   const [limitMode, setLimitMode] = useState<TopLimitOption>(15);
+  const [mobileExpanded, setMobileExpanded] = useState(false);
   const [ltData, setLtData] = useState<StockLookthroughData | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -67,9 +70,12 @@ export function StockLookthroughCard() {
 
   const displayedItems = useMemo<StockExposureItem[]>(() => {
     const all = ltData?.items || [];
+    if (isMobile) {
+      return mobileExpanded ? all : all.slice(0, 8);
+    }
     if (limitMode === 0) return all;
     return all.slice(0, limitMode);
-  }, [ltData, limitMode]);
+  }, [ltData, limitMode, isMobile, mobileExpanded]);
 
   const focusedCompany = useMemo<StockExposureItem | null>(() => {
     const all = ltData?.items || [];
@@ -86,11 +92,12 @@ export function StockLookthroughCard() {
       1,
       ...displayedItems.map((i) => i.portfolio_pct)
     );
-    // 右侧留足空间用于展示“总占比 + 总暴露市值”外侧标签
-    const xMax = maxPct * 1.44;
+    // 桌面端右侧留足空间用于展示外侧标签；移动端采用名称居上、条形占满全宽
+    const xMax = isMobile ? maxPct * 1.06 : maxPct * 1.44;
 
     const directSeriesData: any[] = [];
     const indirectSeriesData: any[] = [];
+    const mobileRightLabels: string[] = [];
 
     displayedItems.forEach((item) => {
       const directVal = item.sources
@@ -111,6 +118,7 @@ export function StockLookthroughCard() {
         privacy: privacyMode,
         decimals: 0,
       })}`;
+      mobileRightLabels.push(summaryLabel);
 
       directSeriesData.push({
         value: Number(directPct.toFixed(4)),
@@ -119,17 +127,18 @@ export function StockLookthroughCard() {
           color: DIRECT_COLOR,
           borderRadius: onlyDirect ? [0, 4, 4, 0] : [0, 0, 0, 0],
         },
-        label: onlyDirect
-          ? {
-              show: true,
-              position: "right",
-              distance: 8,
-              formatter: summaryLabel,
-              fontSize: 11,
-              fontWeight: 500,
-              color: EDITORIAL_TOKENS.textPrimary,
-            }
-          : { show: false },
+        label:
+          !isMobile && onlyDirect
+            ? {
+                show: true,
+                position: "right",
+                distance: 8,
+                formatter: summaryLabel,
+                fontSize: 11,
+                fontWeight: 500,
+                color: EDITORIAL_TOKENS.textPrimary,
+              }
+            : { show: false },
       });
 
       indirectSeriesData.push({
@@ -142,7 +151,7 @@ export function StockLookthroughCard() {
           borderWidth: hasBoth ? 1 : 0,
         },
         label:
-          indirectPct > 0.001
+          !isMobile && indirectPct > 0.001
             ? {
                 show: true,
                 position: "right",
@@ -229,16 +238,24 @@ export function StockLookthroughCard() {
         itemHeight: 8,
         data: ["直接持股贡献", "通过基金/ETF 间接持有"],
       },
-      grid: {
-        left: 118,
-        right: 22,
-        top: 30,
-        bottom: 10,
-      },
+      grid: isMobile
+        ? {
+            left: 4,
+            right: 4,
+            top: 30,
+            bottom: 8,
+          }
+        : {
+            left: 118,
+            right: 22,
+            top: 30,
+            bottom: 10,
+          },
       xAxis: {
         type: "value",
         max: xMax,
         axisLabel: {
+          show: !isMobile,
           formatter: "{value}%",
           color: EDITORIAL_TOKENS.textSecondary,
           fontSize: 10,
@@ -247,37 +264,75 @@ export function StockLookthroughCard() {
           lineStyle: { color: EDITORIAL_TOKENS.borderWarm, type: "dashed" },
         },
       },
-      yAxis: {
-        type: "category",
-        inverse: true,
-        data: displayedItems.map((i) =>
-          truncateLabel(`${i.stock_name}`, 11)
-        ),
-        axisLine: { lineStyle: { color: EDITORIAL_TOKENS.borderWarm } },
-        axisTick: { show: false },
-        axisLabel: {
-          color: EDITORIAL_TOKENS.textPrimary,
-          fontSize: 12,
-        },
-      },
+      yAxis: isMobile
+        ? [
+            {
+              type: "category",
+              inverse: true,
+              data: displayedItems.map((i) =>
+                truncateLabel(`${i.stock_name}`, 12)
+              ),
+              axisLine: { show: false },
+              axisTick: { show: false },
+              axisLabel: {
+                inside: true,
+                align: "left",
+                verticalAlign: "bottom",
+                padding: [0, 0, 11, 2],
+                color: EDITORIAL_TOKENS.textPrimary,
+                fontSize: 11,
+                fontWeight: 500,
+              },
+            },
+            {
+              type: "category",
+              inverse: true,
+              position: "right",
+              data: mobileRightLabels,
+              axisLine: { show: false },
+              axisTick: { show: false },
+              axisLabel: {
+                inside: true,
+                align: "right",
+                verticalAlign: "bottom",
+                padding: [0, 2, 11, 0],
+                color: EDITORIAL_TOKENS.textSecondary,
+                fontSize: 11,
+                fontWeight: 500,
+              },
+            },
+          ]
+        : {
+            type: "category",
+            inverse: true,
+            data: displayedItems.map((i) =>
+              truncateLabel(`${i.stock_name}`, 11)
+            ),
+            axisLine: { lineStyle: { color: EDITORIAL_TOKENS.borderWarm } },
+            axisTick: { show: false },
+            axisLabel: {
+              color: EDITORIAL_TOKENS.textPrimary,
+              fontSize: 12,
+            },
+          },
       series: [
         {
           name: "直接持股贡献",
           type: "bar",
           stack: "company_exposure",
-          barWidth: 15,
+          barWidth: isMobile ? 10 : 15,
           data: directSeriesData,
         },
         {
           name: "通过基金/ETF 间接持有",
           type: "bar",
           stack: "company_exposure",
-          barWidth: 15,
+          barWidth: isMobile ? 10 : 15,
           data: indirectSeriesData,
         },
       ],
     };
-  }, [displayedItems, privacyMode, totalPortfolioVal]);
+  }, [displayedItems, privacyMode, totalPortfolioVal, isMobile]);
 
   const chartEvents = useMemo(
     () => ({
@@ -311,7 +366,10 @@ export function StockLookthroughCard() {
     100 - penetratedPortPct - unpenetratedPortPct
   );
 
-  const chartHeight = Math.max(360, displayedItems.length * 31 + 48);
+  const totalCompaniesCount = ltData?.items?.length ?? 0;
+  const chartHeight = isMobile
+    ? Math.max(260, displayedItems.length * 46 + 40)
+    : Math.max(360, displayedItems.length * 31 + 48);
 
   return (
     <>
@@ -390,29 +448,31 @@ export function StockLookthroughCard() {
                   家独立上市公司
                 </span>
 
-                <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F5F2EB] border border-[#E6E2D8]">
-                  {(
-                    [
-                      { val: 15, label: "Top 15" },
-                      { val: 30, label: "Top 30" },
-                      { val: 0, label: "全部" },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.val}
-                      type="button"
-                      onClick={() => setLimitMode(opt.val)}
-                      className={cn(
-                        "px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer border-0 transition-colors",
-                        limitMode === opt.val
-                          ? "bg-[#FFFFFF] text-[#1C1917]"
-                          : "bg-transparent text-[#78716C] hover:text-[#1C1917]"
-                      )}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
+                {!isMobile && (
+                  <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F5F2EB] border border-[#E6E2D8]">
+                    {(
+                      [
+                        { val: 15, label: "Top 15" },
+                        { val: 30, label: "Top 30" },
+                        { val: 0, label: "全部" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.val}
+                        type="button"
+                        onClick={() => setLimitMode(opt.val)}
+                        className={cn(
+                          "px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer border-0 transition-colors",
+                          limitMode === opt.val
+                            ? "bg-[#FFFFFF] text-[#1C1917]"
+                            : "bg-transparent text-[#78716C] hover:text-[#1C1917]"
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <EChartBox
@@ -420,6 +480,28 @@ export function StockLookthroughCard() {
                 height={chartHeight}
                 onEvents={chartEvents}
               />
+
+              {isMobile && totalCompaniesCount > 8 && (
+                <div className="pt-2 border-t border-[#E6E2D8] flex justify-center">
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => setMobileExpanded((prev) => !prev)}
+                  >
+                    {mobileExpanded ? (
+                      <>
+                        <ChevronUp className="w-3.5 h-3.5" />
+                        收起为 Top 8
+                      </>
+                    ) : (
+                      <>
+                        <ChevronDown className="w-3.5 h-3.5" />
+                        展开全部（共 {totalCompaniesCount} 家）
+                      </>
+                    )}
+                  </Button>
+                </div>
+              )}
             </div>
 
             {/* 右侧：当前聚焦公司的跨基金资金来源拆解卡 */}

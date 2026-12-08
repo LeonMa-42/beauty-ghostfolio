@@ -46,6 +46,9 @@ def _load_yaml_overrides() -> dict[str, Any]:
         "app_port": app_cfg.get("port"),
         "sqlite_path": app_cfg.get("sqlite_path"),
         "debug": app_cfg.get("debug"),
+        "auto_sync_enabled": app_cfg.get("auto_sync_enabled"),
+        "auto_sync_interval_minutes": app_cfg.get("auto_sync_interval_minutes"),
+        "auto_sync_on_startup": app_cfg.get("auto_sync_on_startup"),
     }
     for key, val in mapping.items():
         if val is not None and val != "":
@@ -78,6 +81,9 @@ class Settings(BaseSettings):
     sqlite_path: str = "./data/beauty_ghostfolio.db"
     app_port: int = 8500
     debug: bool = False
+    auto_sync_enabled: bool = True
+    auto_sync_interval_minutes: int = 30
+    auto_sync_on_startup: bool = True
 
 
 def load_settings() -> Settings:

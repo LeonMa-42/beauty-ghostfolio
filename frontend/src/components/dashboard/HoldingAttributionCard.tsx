@@ -3,11 +3,13 @@ import type * as echarts from "echarts";
 import { ChevronDown, ChevronUp, History, X } from "lucide-react";
 import { analyticsApi } from "@/lib/api";
 import { useAppPreferences } from "@/contexts/AppPreferencesContext";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { EChartBox } from "@/components/charts/EChartBox";
 import { EDITORIAL_TOKENS } from "@/lib/echartsTheme";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { ResponsiveDrawer } from "@/components/ui/drawer";
 import { cn, formatMoney, formatPct } from "@/lib/utils";
 import type {
   AttributionData,
@@ -30,6 +32,7 @@ function truncateName(name: string, maxLen = 14): string {
 export function HoldingAttributionCard() {
   const { controllerId, privacyMode, semanticColors, dataVersion } =
     useAppPreferences();
+  const isMobile = useIsMobile();
 
   const [sortBy, setSortBy] = useState<"amount" | "rate">("amount");
   const [expanded, setExpanded] = useState(false);
@@ -97,7 +100,7 @@ export function HoldingAttributionCard() {
     const losersAsc = [...attrData.losers].sort(
       (a, b) => metricVal(b) - metricVal(a)
     );
-    // 去重合并，顶部最大盈利 -> 底部最大亏损
+    // 去重合并，顶部最大盈利 -> 底部最大亏损（移动端默认展示 Top 8）
     const seen = new Set<string>();
     const combined: AttributionItem[] = [];
     [...winners, ...losersAsc].forEach((item) => {
@@ -106,8 +109,11 @@ export function HoldingAttributionCard() {
         combined.push(item);
       }
     });
+    if (isMobile && combined.length > 8) {
+      return [...combined.slice(0, 4), ...combined.slice(-4)];
+    }
     return combined;
-  }, [attrData, expanded, sortBy]);
+  }, [attrData, expanded, sortBy, isMobile]);
 
   const option = useMemo<echarts.EChartsCoreOption>(() => {
     const metricOf = (item: AttributionItem) =>
@@ -118,9 +124,40 @@ export function HoldingAttributionCard() {
     const minNeg = Math.min(0, ...values);
     const span = Math.max(maxPos, Math.abs(minNeg), 1);
 
-    // 为左右外侧金额+收益率标签预留充足空间，防止截断
-    const xMax = maxPos > 0 ? maxPos + span * 0.48 : span * 0.2;
-    const xMin = minNeg < 0 ? minNeg - span * 0.48 : -span * 0.2;
+    // 桌面端为左右外侧金额+收益率标签预留空间；移动端采用名称居上、条形占满全宽
+    const xMax = isMobile
+      ? Math.max(maxPos, Math.abs(minNeg), 1) * 1.06
+      : maxPos > 0
+        ? maxPos + span * 0.48
+        : span * 0.2;
+    const xMin = isMobile
+      ? -Math.max(maxPos, Math.abs(minNeg), 1) * 1.06
+      : minNeg < 0
+        ? minNeg - span * 0.48
+        : -span * 0.2;
+
+    const mobileRightLabels = displayItems.map((item) => {
+      const val = metricOf(item);
+      const isPositive = val >= 0;
+      const amtLabel = formatMoney(item.net_performance, {
+        privacy: privacyMode,
+        signed: true,
+        decimals: 0,
+      });
+      const pctLabel = formatPct(item.net_performance_pct, { decimals: 1 });
+      const text =
+        sortBy === "amount"
+          ? `${amtLabel} (${pctLabel})`
+          : `${pctLabel} (${amtLabel})`;
+      return {
+        value: text,
+        textStyle: {
+          color: isPositive ? semanticColors.profit : semanticColors.loss,
+          fontSize: 11,
+          fontWeight: 600,
+        },
+      };
+    });
 
     const barSeriesData = displayItems.map((item) => {
       const val = metricOf(item);
@@ -147,15 +184,17 @@ export function HoldingAttributionCard() {
           color: barColor,
           borderRadius: isPositive ? [0, 4, 4, 0] : [4, 0, 0, 4],
         },
-        label: {
-          show: true,
-          position: isPositive ? "right" : "left",
-          distance: 8,
-          formatter: labelText,
-          fontSize: 11,
-          fontWeight: 500,
-          color: barColor,
-        },
+        label: isMobile
+          ? { show: false }
+          : {
+              show: true,
+              position: isPositive ? "right" : "left",
+              distance: 8,
+              formatter: labelText,
+              fontSize: 11,
+              fontWeight: 500,
+              color: barColor,
+            },
       };
     });
 
@@ -232,12 +271,19 @@ export function HoldingAttributionCard() {
           `;
         },
       },
-      grid: {
-        left: 125,
-        right: 26,
-        top: 12,
-        bottom: 16,
-      },
+      grid: isMobile
+        ? {
+            left: 4,
+            right: 4,
+            top: 8,
+            bottom: 10,
+          }
+        : {
+            left: 125,
+            right: 26,
+            top: 12,
+            bottom: 16,
+          },
       xAxis: {
         type: "value",
         min: xMin,
@@ -247,26 +293,59 @@ export function HoldingAttributionCard() {
           lineStyle: { color: EDITORIAL_TOKENS.borderWarm, type: "dashed" },
         },
       },
-      yAxis: {
-        type: "category",
-        inverse: true,
-        data: displayItems.map((i) => truncateName(i.name, 13)),
-        axisTick: { show: false },
-        axisLine: {
-          show: true,
-          onZero: true,
-          lineStyle: { color: EDITORIAL_TOKENS.borderWarm },
-        },
-        axisLabel: {
-          color: EDITORIAL_TOKENS.textPrimary,
-          fontSize: 12,
-        },
-      },
+      yAxis: isMobile
+        ? [
+            {
+              type: "category",
+              inverse: true,
+              data: displayItems.map((i) => truncateName(i.name, 14)),
+              axisTick: { show: false },
+              axisLine: { show: false },
+              axisLabel: {
+                inside: true,
+                align: "left",
+                verticalAlign: "bottom",
+                padding: [0, 0, 12, 2],
+                color: EDITORIAL_TOKENS.textPrimary,
+                fontSize: 11,
+                fontWeight: 500,
+              },
+            },
+            {
+              type: "category",
+              inverse: true,
+              position: "right",
+              data: mobileRightLabels,
+              axisTick: { show: false },
+              axisLine: { show: false },
+              axisLabel: {
+                inside: true,
+                align: "right",
+                verticalAlign: "bottom",
+                padding: [0, 2, 12, 0],
+              },
+            },
+          ]
+        : {
+            type: "category",
+            inverse: true,
+            data: displayItems.map((i) => truncateName(i.name, 13)),
+            axisTick: { show: false },
+            axisLine: {
+              show: true,
+              onZero: true,
+              lineStyle: { color: EDITORIAL_TOKENS.borderWarm },
+            },
+            axisLabel: {
+              color: EDITORIAL_TOKENS.textPrimary,
+              fontSize: 12,
+            },
+          },
       series: [
         {
           name: "收益归因",
           type: "bar",
-          barWidth: 16,
+          barWidth: isMobile ? 10 : 16,
           data: barSeriesData,
           markLine: {
             silent: true,
@@ -285,7 +364,7 @@ export function HoldingAttributionCard() {
         },
       ],
     };
-  }, [displayItems, sortBy, privacyMode, semanticColors]);
+  }, [displayItems, sortBy, privacyMode, semanticColors, isMobile]);
 
   const handleBarClick = useMemo(
     () => ({
@@ -300,7 +379,10 @@ export function HoldingAttributionCard() {
   );
 
   const totalCount = attrData?.all_items.length ?? 0;
-  const chartHeight = Math.max(260, displayItems.length * 36 + 34);
+  const collapseThreshold = isMobile ? 8 : 10;
+  const chartHeight = isMobile
+    ? Math.max(240, displayItems.length * 48 + 20)
+    : Math.max(260, displayItems.length * 36 + 34);
 
   return (
     <>
@@ -360,7 +442,7 @@ export function HoldingAttributionCard() {
           )}
         </div>
 
-        {totalCount > 10 && (
+        {totalCount > collapseThreshold && (
           <div className="pt-3 mt-2 border-t border-[#E6E2D8] flex justify-center">
             <Button
               variant="ghost"
@@ -370,7 +452,7 @@ export function HoldingAttributionCard() {
               {expanded ? (
                 <>
                   <ChevronUp className="w-3.5 h-3.5" />
-                  收起为 Top 5 盈利与亏损
+                  {isMobile ? "收起为 Top 8" : "收起为 Top 5 盈利与亏损"}
                 </>
               ) : (
                 <>
@@ -383,24 +465,25 @@ export function HoldingAttributionCard() {
         )}
       </Card>
 
-      {/* 单只标的买卖点记录下钻抽屉 */}
-      {selectedHolding && (
-        <div
-          className="fixed inset-0 z-50 bg-[#1C1917]/30 backdrop-blur-[2px] flex justify-end"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setSelectedHolding(null);
-          }}
-        >
-          <div className="w-full max-w-[560px] h-full bg-[#FBF9F5] border-l border-[#E6E2D8] flex flex-col">
-            <div className="px-6 py-4 bg-[#FFFFFF] border-b border-[#E6E2D8] flex items-center justify-between gap-4">
-              <div>
+      {/* 单只标的买卖点记录下钻抽屉（桌面右侧滑出 / 移动底部 Drawer） */}
+      <ResponsiveDrawer
+        open={!!selectedHolding}
+        onOpenChange={(open) => {
+          if (!open) setSelectedHolding(null);
+        }}
+        desktopMaxWidthClass="max-w-[560px]"
+      >
+        {selectedHolding && (
+          <>
+            <div className="px-4 md:px-6 py-3.5 md:py-4 bg-[#FFFFFF] border-b border-[#E6E2D8] flex items-center justify-between gap-4 shrink-0">
+              <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <History className="w-4 h-4 text-[#5B7A68]" />
-                  <h3 className="font-editorial text-xl font-medium text-[#1C1917] m-0">
+                  <History className="w-4 h-4 text-[#5B7A68] shrink-0" />
+                  <h3 className="font-editorial text-lg md:text-xl font-medium text-[#1C1917] m-0 truncate">
                     {selectedHolding.name}
                   </h3>
                 </div>
-                <p className="text-xs text-[#78716C] tabular-nums mt-0.5 mb-0">
+                <p className="text-xs text-[#78716C] tabular-nums mt-0.5 mb-0 truncate">
                   {selectedHolding.clean_symbol} · 仓位占比{" "}
                   {formatPct(selectedHolding.weight_pct, { signed: false })} ·{" "}
                   {selectedHolding.category_name}
@@ -416,7 +499,7 @@ export function HoldingAttributionCard() {
               </Button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6 space-y-5">
+            <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-4 md:space-y-5">
               {/* 持仓指标摘要 */}
               <div className="grid grid-cols-3 gap-3">
                 <div className="rounded-xl border border-[#E6E2D8] bg-[#FFFFFF] p-3.5">
@@ -520,9 +603,9 @@ export function HoldingAttributionCard() {
                 )}
               </div>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ResponsiveDrawer>
     </>
   );
 }

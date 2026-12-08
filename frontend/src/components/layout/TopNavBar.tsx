@@ -1,5 +1,14 @@
-import { ArrowUpDown, Eye, EyeOff, RefreshCw, Users, Layers } from "lucide-react";
+import {
+  ArrowUpDown,
+  ChevronDown,
+  Eye,
+  EyeOff,
+  Layers,
+  RefreshCw,
+  Users,
+} from "lucide-react";
 import { useAppPreferences } from "@/contexts/AppPreferencesContext";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -11,6 +20,7 @@ interface TopNavBarProps {
 }
 
 export function TopNavBar({ activeView, onChangeView }: TopNavBarProps) {
+  const isMobile = useIsMobile();
   const {
     controllerId,
     setControllerId,
@@ -34,7 +44,80 @@ export function TopNavBar({ activeView, onChangeView }: TopNavBarProps) {
     })),
   ];
 
+  const activePerspective =
+    perspectiveOptions.find((p) => p.id === controllerId) ||
+    perspectiveOptions[0];
   const unmappedCount = syncStatus?.unmapped_symbol_count ?? 0;
+
+  // 移动端精简顶栏：左侧紧凑型控制人下拉切换器 + 右侧“隐私模式”与“手动同步”图标按钮
+  if (isMobile) {
+    return (
+      <header
+        className="sticky top-0 z-40 bg-[#FBF9F5]/95 backdrop-blur-md border-b border-[#E6E2D8]"
+        style={{ paddingTop: "env(safe-area-inset-top)" }}
+      >
+        <div className="px-4 h-13 flex items-center justify-between gap-3">
+          {/* 左侧：紧凑型控制人下拉切换器 */}
+          <div className="relative inline-flex items-center min-w-0">
+            <span
+              className="w-2.5 h-2.5 rounded-full shrink-0 absolute left-3 pointer-events-none"
+              style={{ backgroundColor: activePerspective?.color || "#1C1917" }}
+            />
+            <select
+              value={controllerId}
+              onChange={(e) => setControllerId(e.target.value)}
+              aria-label="切换全局控制人视角"
+              className="appearance-none h-9 pl-7 pr-8 rounded-full bg-[#FFFFFF] border border-[#E6E2D8] text-xs font-medium text-[#1C1917] outline-none focus:border-[#5B7A68] max-w-[180px] truncate"
+            >
+              {perspectiveOptions.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="w-3.5 h-3.5 text-[#78716C] absolute right-2.5 pointer-events-none" />
+          </div>
+
+          {/* 右侧：隐私模式 & 手动同步图标按钮 */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={togglePrivacyMode}
+              title={privacyMode ? "关闭隐私模式" : "开启隐私模式"}
+              aria-label="切换隐私模式"
+              className={cn(
+                "w-9 h-9 rounded-full border flex items-center justify-center cursor-pointer transition-colors",
+                privacyMode
+                  ? "bg-[#F9ECE8] border-[#EED3CA] text-[#C27D60]"
+                  : "bg-[#FFFFFF] border-[#E6E2D8] text-[#78716C]"
+              )}
+            >
+              {privacyMode ? (
+                <EyeOff className="w-4 h-4" />
+              ) : (
+                <Eye className="w-4 h-4" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={isSyncing}
+              onClick={() => {
+                triggerManualSync().catch(() => {});
+              }}
+              title="手动同步 Ghostfolio 数据"
+              aria-label="手动同步数据"
+              className="w-9 h-9 rounded-full bg-[#1C1917] text-[#FBF9F5] border border-[#1C1917] flex items-center justify-center cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw
+                className={cn("w-4 h-4", isSyncing && "animate-spin")}
+              />
+            </button>
+          </div>
+        </div>
+      </header>
+    );
+  }
 
   return (
     <header className="sticky top-0 z-40 bg-[#FBF9F5]/92 backdrop-blur-md border-b border-[#E6E2D8]">
@@ -57,7 +140,7 @@ export function TopNavBar({ activeView, onChangeView }: TopNavBarProps) {
           </button>
 
           {/* 模块视图导航 */}
-          <nav className="hidden lg:flex items-center gap-1">
+          <nav className="hidden md:flex items-center gap-1">
             <button
               type="button"
               onClick={() => onChangeView("dashboard")}
@@ -140,12 +223,15 @@ export function TopNavBar({ activeView, onChangeView }: TopNavBarProps) {
 
         {/* 右侧工具组：隐私模式、涨跌色切换、手动同步 */}
         <div className="order-2 md:order-3 flex items-center gap-2">
-          {/* 隐私模式小眼睛 */}
           <Button
             variant="outline"
             size="sm"
             onClick={togglePrivacyMode}
-            title={privacyMode ? "关闭隐私模式（显示金额）" : "开启隐私模式（隐藏金额）"}
+            title={
+              privacyMode
+                ? "关闭隐私模式（显示金额）"
+                : "开启隐私模式（隐藏金额）"
+            }
             aria-label="切换隐私模式"
           >
             {privacyMode ? (
@@ -153,10 +239,11 @@ export function TopNavBar({ activeView, onChangeView }: TopNavBarProps) {
             ) : (
               <Eye className="w-3.5 h-3.5 text-[#78716C]" />
             )}
-            <span className="hidden sm:inline">{privacyMode ? "已脱敏" : "隐私"}</span>
+            <span className="hidden sm:inline">
+              {privacyMode ? "已脱敏" : "隐私"}
+            </span>
           </Button>
 
-          {/* 涨跌色习惯切换 */}
           <Button
             variant="outline"
             size="sm"
@@ -179,7 +266,6 @@ export function TopNavBar({ activeView, onChangeView }: TopNavBarProps) {
             </span>
           </Button>
 
-          {/* 手动同步 Ghostfolio */}
           <Button
             variant="default"
             size="sm"
@@ -188,55 +274,12 @@ export function TopNavBar({ activeView, onChangeView }: TopNavBarProps) {
               triggerManualSync().catch(() => {});
             }}
           >
-            <RefreshCw className={cn("w-3.5 h-3.5", isSyncing && "animate-spin")} />
+            <RefreshCw
+              className={cn("w-3.5 h-3.5", isSyncing && "animate-spin")}
+            />
             <span>{isSyncing ? "同步中..." : "同步数据"}</span>
           </Button>
         </div>
-      </div>
-
-      {/* 移动端二级导航条 */}
-      <div className="flex lg:hidden items-center gap-2 px-5 pb-2.5 overflow-x-auto">
-        <button
-          type="button"
-          onClick={() => onChangeView("dashboard")}
-          className={cn(
-            "px-3 py-1 rounded-md text-xs font-medium border",
-            activeView === "dashboard"
-              ? "bg-[#FFFFFF] text-[#1C1917] border-[#E6E2D8]"
-              : "bg-transparent text-[#78716C] border-transparent"
-          )}
-        >
-          全景看板
-        </button>
-        <button
-          type="button"
-          onClick={() => onChangeView("workbench")}
-          className={cn(
-            "px-3 py-1 rounded-md text-xs font-medium border inline-flex items-center gap-1",
-            activeView === "workbench"
-              ? "bg-[#FFFFFF] text-[#1C1917] border-[#E6E2D8]"
-              : "bg-transparent text-[#78716C] border-transparent"
-          )}
-        >
-          分类映射台
-          {unmappedCount > 0 && (
-            <span className="text-[10px] px-1 rounded bg-[#F7EFE1] text-[#8E6B32] tabular-nums">
-              {unmappedCount}
-            </span>
-          )}
-        </button>
-        <button
-          type="button"
-          onClick={() => onChangeView("accounts")}
-          className={cn(
-            "px-3 py-1 rounded-md text-xs font-medium border",
-            activeView === "accounts"
-              ? "bg-[#FFFFFF] text-[#1C1917] border-[#E6E2D8]"
-              : "bg-transparent text-[#78716C] border-transparent"
-          )}
-        >
-          账户归属
-        </button>
       </div>
     </header>
   );

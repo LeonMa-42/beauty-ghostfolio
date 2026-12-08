@@ -3,6 +3,7 @@ import type * as echarts from "echarts";
 import { Layers } from "lucide-react";
 import { analyticsApi } from "@/lib/api";
 import { useAppPreferences } from "@/contexts/AppPreferencesContext";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { EChartBox } from "@/components/charts/EChartBox";
 import { EDITORIAL_TOKENS, MORANDI_PALETTE } from "@/lib/echartsTheme";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -43,6 +44,7 @@ export function HouseholdSankeyCard({
   onOpenMappingDrawer,
 }: HouseholdSankeyCardProps) {
   const { controllerId, privacyMode, dataVersion } = useAppPreferences();
+  const isMobile = useIsMobile();
   const [categoryLevel, setCategoryLevel] = useState<1 | 2>(1);
   const [data, setData] = useState<SankeyData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -81,6 +83,11 @@ export function HouseholdSankeyCard({
           ? EDITORIAL_TOKENS.unmappedMuted
           : n.color || MORANDI_PALETTE[idx % MORANDI_PALETTE.length];
 
+      const mobileLabelPos =
+        n.layer === 0 ? "top" : n.layer === 2 ? "bottom" : "inside";
+      const shortName =
+        isMobile && n.name.length > 6 ? `${n.name.slice(0, 5)}…` : n.name;
+
       return {
         name: n.id,
         displayLabel: n.name,
@@ -92,28 +99,41 @@ export function HouseholdSankeyCard({
           borderRadius: 4,
           borderWidth: 0,
         },
-        label: {
-          position: isRightLayer ? "left" : "right",
-          distance: 10,
-          color: EDITORIAL_TOKENS.textPrimary,
-          fontSize: 12,
-          lineHeight: 17,
-          formatter: () => {
-            const pctStr = `${n.total_ratio_pct.toFixed(1)}%`;
-            return `{title|${n.name}}  {pct|${pctStr}}`;
-          },
-          rich: {
-            title: {
-              fontSize: 12,
-              fontWeight: 500,
+        label: isMobile
+          ? {
+              position: mobileLabelPos,
+              distance: 5,
+              color:
+                n.layer === 1 ? "#FFFFFF" : EDITORIAL_TOKENS.textPrimary,
+              fontSize: 10,
+              lineHeight: 13,
+              formatter: () =>
+                n.total_ratio_pct >= 4
+                  ? `${shortName} ${n.total_ratio_pct.toFixed(0)}%`
+                  : shortName,
+            }
+          : {
+              position: isRightLayer ? "left" : "right",
+              distance: 10,
               color: EDITORIAL_TOKENS.textPrimary,
+              fontSize: 12,
+              lineHeight: 17,
+              formatter: () => {
+                const pctStr = `${n.total_ratio_pct.toFixed(1)}%`;
+                return `{title|${n.name}}  {pct|${pctStr}}`;
+              },
+              rich: {
+                title: {
+                  fontSize: 12,
+                  fontWeight: 500,
+                  color: EDITORIAL_TOKENS.textPrimary,
+                },
+                pct: {
+                  fontSize: 11,
+                  color: EDITORIAL_TOKENS.textSecondary,
+                },
+              },
             },
-            pct: {
-              fontSize: 11,
-              color: EDITORIAL_TOKENS.textSecondary,
-            },
-          },
-        },
       };
     });
 
@@ -127,7 +147,8 @@ export function HouseholdSankeyCard({
     return {
       tooltip: {
         trigger: "item",
-        triggerOn: "mousemove",
+        triggerOn: isMobile ? "mousemove|click" : "mousemove",
+        confine: true,
         backgroundColor: EDITORIAL_TOKENS.bgCard,
         borderColor: EDITORIAL_TOKENS.borderWarm,
         borderWidth: 1,
@@ -199,15 +220,17 @@ export function HouseholdSankeyCard({
       series: [
         {
           type: "sankey",
-          left: 16,
-          right: 16,
-          top: 18,
-          bottom: 18,
-          nodeWidth: 14,
-          nodeGap: 16,
+          orient: isMobile ? "vertical" : "horizontal",
+          left: isMobile ? 8 : 16,
+          right: isMobile ? 8 : 16,
+          top: isMobile ? 34 : 18,
+          bottom: isMobile ? 36 : 18,
+          nodeWidth: isMobile ? 12 : 14,
+          nodeGap: isMobile ? 10 : 16,
           draggable: false,
           layoutIterations: 32,
           nodeAlign: "justify",
+          labelLayout: isMobile ? { hideOverlap: true } : undefined,
           lineStyle: {
             color: "source",
             opacity: 0.25,
@@ -229,7 +252,7 @@ export function HouseholdSankeyCard({
         },
       ],
     };
-  }, [data, nodeMap, privacyMode]);
+  }, [data, nodeMap, privacyMode, isMobile]);
 
   const handleChartClick = useMemo(
     () => ({
@@ -264,10 +287,12 @@ export function HouseholdSankeyCard({
   );
 
   const hasFlowData = (data?.nodes?.length ?? 0) > 0 && (data?.links?.length ?? 0) > 0;
-  const chartHeight = Math.max(
-    360,
-    Math.min(540, ((data?.nodes?.length ?? 8) / 2.2) * 44)
-  );
+  const chartHeight = isMobile
+    ? 540
+    : Math.max(
+        360,
+        Math.min(540, ((data?.nodes?.length ?? 8) / 2.2) * 44)
+      );
 
   return (
     <Card>
@@ -328,14 +353,24 @@ export function HouseholdSankeyCard({
         </div>
       </CardHeader>
 
-      {/* 三层列眉引导标签 */}
-      <div className="grid grid-cols-3 text-[11px] uppercase tracking-wider text-[#78716C] px-4 pb-1 border-b border-[#E6E2D8]/60">
-        <div>实际控制人</div>
-        <div className="text-center">资金账户</div>
-        <div className="text-right">
-          底层资产（{categoryLevel === 1 ? "一级大类" : "二级细分"}）
+      {/* 三层引导标签（桌面横向三列 / 移动纵向流向提示） */}
+      {isMobile ? (
+        <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#78716C] pb-2 border-b border-[#E6E2D8]/60">
+          <span>实际控制人</span>
+          <span>↓</span>
+          <span>资金账户</span>
+          <span>↓</span>
+          <span>底层资产（{categoryLevel === 1 ? "一级" : "二级"}）</span>
         </div>
-      </div>
+      ) : (
+        <div className="grid grid-cols-3 text-[11px] uppercase tracking-wider text-[#78716C] px-4 pb-1 border-b border-[#E6E2D8]/60">
+          <div>实际控制人</div>
+          <div className="text-center">资金账户</div>
+          <div className="text-right">
+            底层资产（{categoryLevel === 1 ? "一级大类" : "二级细分"}）
+          </div>
+        </div>
+      )}
 
       {loading && !data ? (
         <div className="h-[360px] flex items-center justify-center text-xs text-[#78716C]">

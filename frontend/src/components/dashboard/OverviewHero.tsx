@@ -4,8 +4,12 @@ import { useAppPreferences } from "@/contexts/AppPreferencesContext";
 import { AnimatedMoney } from "@/components/ui/AnimatedMoney";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
-import { formatPct } from "@/lib/utils";
+import { formatMoney, formatPct } from "@/lib/utils";
 import type { OverviewKpi } from "@/types/api";
+
+function shortMd(isoDate: string): string {
+  return isoDate && isoDate.length >= 10 ? isoDate.slice(5, 10) : isoDate || "--";
+}
 
 interface OverviewHeroProps {
   onOpenMappingWorkbench?: () => void;
@@ -79,7 +83,7 @@ export function OverviewHero({ onOpenMappingWorkbench }: OverviewHeroProps) {
           </div>
         </div>
 
-        <div className="mt-6 pt-4 border-t border-[#E6E2D8] flex flex-wrap items-center gap-6 text-xs text-[#78716C]">
+        <div className="mt-6 pt-4 border-t border-[#E6E2D8] flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-[#78716C]">
           <div>
             <span>累计投入本金：</span>
             <AnimatedMoney
@@ -94,12 +98,27 @@ export function OverviewHero({ onOpenMappingWorkbench }: OverviewHeroProps) {
               {kpi?.account_count ?? 0} 个
             </span>
           </div>
-          {kpi?.latest_date && (
+          {kpi?.market_breakdown && kpi.market_breakdown.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              {kpi.market_breakdown.map((m) => (
+                <span key={m.market} title={m.schedule_hint} className="tabular-nums">
+                  {m.short_label}{" "}
+                  <span className="text-[#1C1917] font-medium">
+                    {shortMd(m.latest_date)}
+                    {m.market === "us" ? "收盘" : ""}
+                  </span>{" "}
+                  <span className="text-[11px]">
+                    ({m.updated_count}/{m.total_count})
+                  </span>
+                </span>
+              ))}
+            </div>
+          ) : kpi?.latest_date ? (
             <div>
               <span>最新行情日：</span>
               <span className="tabular-nums text-[#1C1917]">{kpi.latest_date}</span>
             </div>
-          )}
+          ) : null}
         </div>
       </Card>
 
@@ -126,8 +145,16 @@ export function OverviewHero({ onOpenMappingWorkbench }: OverviewHeroProps) {
         </Card>
 
         <Card subtle className="flex flex-col justify-between">
-          <span className="text-xs text-[#78716C]">最新日度盈亏</span>
-          <div className="my-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-[#78716C]">最新日度盈亏</span>
+            <span
+              className="inline-block rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums"
+              style={{ backgroundColor: dailyBg, color: dailyColor }}
+            >
+              {formatPct(dailyPct)}
+            </span>
+          </div>
+          <div className="my-2.5">
             <div
               className="text-2xl font-semibold tracking-tight"
               style={{ color: dailyColor }}
@@ -135,14 +162,41 @@ export function OverviewHero({ onOpenMappingWorkbench }: OverviewHeroProps) {
               <AnimatedMoney value={dailyPnl} privacy={privacyMode} signed />
             </div>
           </div>
-          <div>
-            <span
-              className="inline-block rounded-full px-2.5 py-0.5 text-xs font-medium tabular-nums"
-              style={{ backgroundColor: dailyBg, color: dailyColor }}
-            >
-              {formatPct(dailyPct)}
-            </span>
-          </div>
+          {kpi?.market_breakdown && kpi.market_breakdown.length > 0 ? (
+            <div className="pt-2 border-t border-[#E6E2D8]/80 space-y-1">
+              {kpi.market_breakdown.map((m) => {
+                const mColor =
+                  m.daily_pnl > 0
+                    ? semanticColors.profit
+                    : m.daily_pnl < 0
+                      ? semanticColors.loss
+                      : "#78716C";
+                return (
+                  <div
+                    key={m.market}
+                    title={m.schedule_hint}
+                    className="flex items-center justify-between gap-2 text-[11px] tabular-nums"
+                  >
+                    <span className="text-[#78716C] truncate">
+                      {m.short_label} {shortMd(m.latest_date)}
+                      {m.market === "us" ? "收" : ""}
+                    </span>
+                    <span className="font-medium shrink-0" style={{ color: mColor }}>
+                      {formatMoney(m.daily_pnl, {
+                        privacy: privacyMode,
+                        signed: true,
+                        decimals: 0,
+                      })}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="text-[11px] text-[#78716C]">
+              按各市场最新已结算净值汇总
+            </div>
+          )}
         </Card>
 
         <Card subtle className="flex flex-col justify-between">

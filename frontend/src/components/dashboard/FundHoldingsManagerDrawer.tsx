@@ -4,6 +4,7 @@ import { lookthroughApi } from "@/lib/api";
 import { useAppPreferences } from "@/contexts/AppPreferencesContext";
 import { Badge, Switch } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ResponsiveDrawer } from "@/components/ui/drawer";
 import { cn, formatMoney, formatPct } from "@/lib/utils";
 import type { FundLookthroughSummary, FundUnderlyingItem } from "@/types/api";
 
@@ -64,8 +65,6 @@ export function FundHoldingsManagerDrawer({
     loadSelectedFundDetail(selectedFundSym).catch(() => {});
   }, [open, selectedFundSym, loadSelectedFundDetail]);
 
-  if (!open) return null;
-
   const selectedMeta = funds.find((f) => f.fund_symbol === selectedFundSym);
 
   const handleAutoSyncAll = async () => {
@@ -123,17 +122,17 @@ export function FundHoldingsManagerDrawer({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-[#1C1917]/30 backdrop-blur-[2px] flex justify-end"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+    <ResponsiveDrawer
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose();
       }}
+      desktopMaxWidthClass="max-w-[960px]"
     >
-      <div className="w-full max-w-[960px] h-full bg-[#FBF9F5] border-l border-[#E6E2D8] flex flex-col">
         {/* 抽屉顶栏 */}
-        <div className="px-6 py-4 bg-[#FFFFFF] border-b border-[#E6E2D8] flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h2 className="font-editorial text-xl font-medium text-[#1C1917] m-0">
+        <div className="px-4 md:px-6 py-3.5 md:py-4 bg-[#FFFFFF] border-b border-[#E6E2D8] flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="min-w-0">
+            <h2 className="font-editorial text-lg md:text-xl font-medium text-[#1C1917] m-0">
               管理基金与 ETF 底层重仓成分
             </h2>
             <p className="text-xs text-[#78716C] mt-0.5 mb-0">
@@ -147,7 +146,7 @@ export function FundHoldingsManagerDrawer({
         </div>
 
         {/* 同步工具条 */}
-        <div className="px-6 py-3 bg-[#F5F2EB] border-b border-[#E6E2D8] flex flex-wrap items-center justify-between gap-3">
+        <div className="px-4 md:px-6 py-3 bg-[#F5F2EB] border-b border-[#E6E2D8] flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex flex-wrap items-center gap-4">
             <Button
               size="sm"
@@ -176,7 +175,7 @@ export function FundHoldingsManagerDrawer({
         </div>
 
         {/* 左基金列表 + 右侧成分编辑器 */}
-        <div className="flex-1 overflow-y-auto p-6 grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
+        <div className="flex-1 overflow-y-auto p-4 md:p-6 grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-5 items-start">
           <div className="md:col-span-5 rounded-xl border border-[#E6E2D8] bg-[#FFFFFF] divide-y divide-[#E6E2D8] max-h-[640px] overflow-y-auto">
             {funds.length === 0 ? (
               <div className="p-8 text-center text-xs text-[#78716C]">
@@ -310,7 +309,6 @@ export function FundHoldingsManagerDrawer({
             )}
           </div>
         </div>
-      </div>
-    </div>
+    </ResponsiveDrawer>
   );
 }

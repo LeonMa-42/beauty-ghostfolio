@@ -92,6 +92,24 @@ export interface SyncStatus {
   daily_points_count: number;
   unassigned_account_count: number;
   unmapped_symbol_count: number;
+  auto_sync_enabled?: boolean;
+  auto_sync_interval_minutes?: number;
+  next_auto_sync_at?: string | null;
+  last_auto_sync_error?: string | null;
+}
+
+export interface MarketDailyPnlSummary {
+  market: "cn" | "us";
+  label: string;
+  short_label: string;
+  latest_date: string;
+  expected_date: string;
+  daily_pnl: number;
+  daily_pnl_pct: number;
+  market_value: number;
+  updated_count: number;
+  total_count: number;
+  schedule_hint: string;
 }
 
 export interface OverviewKpi {
@@ -112,6 +130,7 @@ export interface OverviewKpi {
   nav_freshness_label: string;
   unmapped_symbol_count: number;
   account_count: number;
+  market_breakdown?: MarketDailyPnlSummary[];
 }
 
 export interface PerformancePoint {
@@ -261,6 +280,8 @@ export interface DailyPnlTreemapLeaf {
   symbol: string;
   clean_symbol: string;
   name: string;
+  market?: "cn" | "us";
+  market_label?: string;
   market_value: number;
   weight_pct: number;
   daily_pnl_amount: number;
@@ -293,6 +314,7 @@ export interface DailyPnlTreemapData {
   updated_symbol_count: number;
   total_symbol_count: number;
   freshness_label: string;
+  market_breakdown?: MarketDailyPnlSummary[];
   groups: DailyPnlTreemapGroup[];
 }
 

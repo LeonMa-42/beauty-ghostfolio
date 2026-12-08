@@ -1,6 +1,7 @@
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -21,6 +22,7 @@ from app.schemas.analytics import (
     DailyPnlTreemapLeafOut,
     DailyPnlTreemapOut,
     HoldingActivityItemOut,
+    MarketDailyPnlSummaryOut,
     MaxDrawdownInfo,
     MonthlyCellOut,
     MonthlyMatrixOut,
@@ -150,6 +152,82 @@ def _clamp_to_weekday(iso_date_str: str) -> str:
     return cur.isoformat()
 
 
+def _now_in_beijing_and_us_eastern() -> tuple[datetime, datetime]:
+    """Return (now_beijing, now_us_eastern) with DST support and Windows fallback when tzdata is absent."""
+    utc_now = datetime.now(timezone.utc)
+    try:
+        now_cn = utc_now.astimezone(ZoneInfo("Asia/Shanghai"))
+    except ZoneInfoNotFoundError:
+        now_cn = utc_now.astimezone(timezone(timedelta(hours=8)))
+
+    try:
+        now_us = utc_now.astimezone(ZoneInfo("America/New_York"))
+    except ZoneInfoNotFoundError:
+        # US DST: 2nd Sunday in March (07:00 UTC) -> 1st Sunday in November (06:00 UTC)
+        y = utc_now.year
+        mar1 = date(y, 3, 1)
+        dst_start_day = 8 + (6 - mar1.weekday()) % 7
+        nov1 = date(y, 11, 1)
+        dst_end_day = 1 + (6 - nov1.weekday()) % 7
+        dst_start = datetime(y, 3, dst_start_day, 7, 0, tzinfo=timezone.utc)
+        dst_end = datetime(y, 11, dst_end_day, 6, 0, tzinfo=timezone.utc)
+        offset_hours = -4 if dst_start <= utc_now < dst_end else -5
+        now_us = utc_now.astimezone(timezone(timedelta(hours=offset_hours)))
+    return now_cn, now_us
+
+
+def _compute_realtime_market_expected_dates() -> dict[str, str]:
+    """
+    Compute each market's expected latest settled trading date:
+    - CN (Asia/Shanghai): weekday >= 20:00 expects today (off-exchange NAV published);
+      weekday < 20:00 expects previous weekday; weekend rolls back to Friday.
+    - US (America/New_York): weekday >= 16:30 expects today's close;
+      weekday < 16:30 (pre-market / intraday) expects previous weekday; weekend rolls back to Friday.
+    """
+    now_cn, now_us = _now_in_beijing_and_us_eastern()
+
+    cn_today = now_cn.date()
+    if cn_today.weekday() >= 5:
+        cn_expected = _clamp_to_weekday(cn_today.isoformat())
+    elif now_cn.hour >= 20:
+        cn_expected = cn_today.isoformat()
+    else:
+        cn_expected = _subtract_weekdays(cn_today.isoformat(), 1)
+
+    us_today = now_us.date()
+    if us_today.weekday() >= 5:
+        us_expected = _clamp_to_weekday(us_today.isoformat())
+    elif (now_us.hour, now_us.minute) >= (16, 30):
+        us_expected = us_today.isoformat()
+    else:
+        us_expected = _subtract_weekdays(us_today.isoformat(), 1)
+
+    return {"cn": cn_expected, "us": us_expected}
+
+
+def _classify_holding_market(
+    symbol: str,
+    clean_sym: str,
+    currency: str,
+    is_t1_qdii: bool,
+) -> tuple[str, str]:
+    """
+    Classify holding into ('cn', label) or ('us', label).
+    Per user preference, QDII off-exchange funds are grouped into 'cn' (中国场外基金).
+    """
+    u_sym = (symbol or "").strip().upper()
+    ccy = (currency or "").strip().upper()
+    if is_t1_qdii:
+        return "cn", "中国场外基金 (QDII)"
+    if u_sym.startswith("GF_") or u_sym.endswith(".OF"):
+        return "cn", "中国场外基金"
+    if u_sym.endswith((".SS", ".SZ", ".SH", ".BJ", ".HK")) or ccy in ("CNY", "HKD"):
+        return "cn", "中国市场"
+    if clean_sym.isdigit() and len(clean_sym) == 6:
+        return "cn", "中国市场"
+    return "us", "美股市场"
+
+
 def _evaluate_holding_nav_status(
     reference_date: str,
     nav_date: str,
@@ -162,6 +240,191 @@ def _evaluate_holding_nav_status(
     expected_dt = _subtract_weekdays(trading_ref, 1) if is_t1_qdii else trading_ref
     is_updated = bool(nav_date and nav_date >= expected_dt)
     return is_updated, expected_dt
+
+
+def _build_holding_daily_pnl_snapshot(
+    db: Session,
+    holdings: list[GfHolding],
+    acc_map: dict[str, GfAccount],
+    resolver: dict[str, Any],
+) -> dict[str, Any]:
+    """
+    Unified holding-level daily P&L & market-separated NAV freshness engine
+    shared by get_overview_kpi and get_daily_pnl_treemap.
+    """
+    merged_holdings: dict[str, dict[str, Any]] = {}
+    for h in holdings:
+        if h.value_in_base <= 0:
+            continue
+        if h.symbol not in merged_holdings:
+            merged_holdings[h.symbol] = {
+                "symbol": h.symbol,
+                "clean_symbol": h.clean_symbol,
+                "name": h.name,
+                "currency": h.currency,
+                "asset_sub_class": h.asset_sub_class,
+                "market_value": 0.0,
+                "latest_price_date": h.latest_price_date,
+                "accounts": set(),
+            }
+        m = merged_holdings[h.symbol]
+        m["market_value"] += h.value_in_base
+        if h.latest_price_date > m["latest_price_date"]:
+            m["latest_price_date"] = h.latest_price_date
+        if h.account_id in acc_map:
+            m["accounts"].add(acc_map[h.account_id].name)
+
+    quotes_map = fetch_latest_two_quotes_from_db(list(merged_holdings.keys()))
+
+    # Enrich with category, QDII flag, market bucket, and nav_date
+    enriched: list[dict[str, Any]] = []
+    all_nav_dates: list[str] = []
+    market_nav_dates: dict[str, list[str]] = {"cn": [], "us": []}
+
+    for sym, m in merged_holdings.items():
+        q = quotes_map.get(sym)
+        nav_date = (q["latest_date"] if q and q.get("latest_date") else "") or m["latest_price_date"]
+        root_cat, leaf_cat = resolver["resolve_holding"](sym, m["clean_symbol"])
+        is_t1_qdii = _is_t1_lagged_mutual_fund(
+            sym,
+            m["clean_symbol"],
+            m["name"],
+            m["currency"],
+            m["asset_sub_class"],
+            root_cat.name if root_cat else "",
+            leaf_cat.name if leaf_cat else "",
+        )
+        market_key, market_label = _classify_holding_market(
+            sym, m["clean_symbol"], m["currency"], is_t1_qdii
+        )
+        if nav_date:
+            all_nav_dates.append(nav_date)
+            market_nav_dates[market_key].append(nav_date)
+        enriched.append(
+            {
+                **m,
+                "quote": q,
+                "nav_date": nav_date,
+                "root_cat": root_cat,
+                "leaf_cat": leaf_cat,
+                "is_t1_qdii": is_t1_qdii,
+                "market": market_key,
+                "market_label": market_label,
+            }
+        )
+
+    observed_global_ref = _clamp_to_weekday(max(all_nav_dates, default=""))
+    realtime_expected = _compute_realtime_market_expected_dates()
+
+    # If the DB snapshot has reached at least one market's current settled date,
+    # evaluate each market against its own realtime timezone clock (CN vs US);
+    # otherwise (e.g. historical snapshot or test fixtures), evaluate relative to observed_global_ref.
+    use_realtime_clock = False
+    if observed_global_ref:
+        min_clock = min(realtime_expected["cn"], realtime_expected["us"])
+        if observed_global_ref >= min_clock:
+            use_realtime_clock = True
+
+    market_ref_dates = {
+        "cn": realtime_expected["cn"] if use_realtime_clock else observed_global_ref,
+        "us": realtime_expected["us"] if use_realtime_clock else observed_global_ref,
+    }
+
+    market_stats: dict[str, dict[str, Any]] = {
+        "cn": {
+            "market": "cn",
+            "label": "中国市场",
+            "short_label": "国内",
+            "expected_date": market_ref_dates["cn"],
+            "latest_date": _clamp_to_weekday(max(market_nav_dates["cn"], default="")),
+            "daily_pnl": 0.0,
+            "market_value": 0.0,
+            "updated_count": 0,
+            "total_count": 0,
+            "schedule_hint": "国内 15:00 收盘 · 场外净值约 20:00 后更新（QDII 按 T-1）",
+        },
+        "us": {
+            "market": "us",
+            "label": "美股市场",
+            "short_label": "美股",
+            "expected_date": market_ref_dates["us"],
+            "latest_date": _clamp_to_weekday(max(market_nav_dates["us"], default="")),
+            "daily_pnl": 0.0,
+            "market_value": 0.0,
+            "updated_count": 0,
+            "total_count": 0,
+            "schedule_hint": "美东 16:00 收盘 · 北京次日凌晨 04:00/05:00 更新",
+        },
+    }
+
+    total_market_val = sum(e["market_value"] for e in enriched)
+    total_daily_pnl = 0.0
+    updated_sym_cnt = 0
+
+    for item in enriched:
+        mkt = item["market"]
+        m_ref = market_ref_dates[mkt] or observed_global_ref
+        is_updated, expected_dt = _evaluate_holding_nav_status(
+            m_ref, item["nav_date"], item["is_t1_qdii"]
+        )
+        item["is_updated"] = is_updated
+        item["expected_nav_date"] = expected_dt
+        item["nav_status"] = "updated" if is_updated else "pending"
+
+        daily_pnl_amt = 0.0
+        daily_pnl_pct = 0.0
+        q = item["quote"]
+        if is_updated:
+            updated_sym_cnt += 1
+            if q and q["latest_price"] > 0 and q["prev_price"] > 0:
+                p1 = q["latest_price"]
+                p0 = q["prev_price"]
+                daily_pnl_pct = (p1 / p0 - 1.0) * 100.0
+                daily_pnl_amt = item["market_value"] * (p1 - p0) / p1
+
+        item["daily_pnl_amount"] = daily_pnl_amt
+        item["daily_pnl_pct"] = daily_pnl_pct
+        total_daily_pnl += daily_pnl_amt
+
+        ms = market_stats[mkt]
+        ms["market_value"] += item["market_value"]
+        ms["daily_pnl"] += daily_pnl_amt
+        ms["total_count"] += 1
+        if is_updated:
+            ms["updated_count"] += 1
+
+    market_breakdown: list[MarketDailyPnlSummaryOut] = []
+    for key in ("cn", "us"):
+        ms = market_stats[key]
+        if ms["total_count"] == 0:
+            continue
+        prev_val = ms["market_value"] - ms["daily_pnl"]
+        mkt_pct = (ms["daily_pnl"] / prev_val * 100.0) if prev_val > 0 else 0.0
+        market_breakdown.append(
+            MarketDailyPnlSummaryOut(
+                market=ms["market"],
+                label=ms["label"],
+                short_label=ms["short_label"],
+                latest_date=ms["latest_date"] or ms["expected_date"],
+                expected_date=ms["expected_date"],
+                daily_pnl=round(ms["daily_pnl"], 2),
+                daily_pnl_pct=round(mkt_pct, 2),
+                market_value=round(ms["market_value"], 2),
+                updated_count=ms["updated_count"],
+                total_count=ms["total_count"],
+                schedule_hint=ms["schedule_hint"],
+            )
+        )
+
+    return {
+        "enriched": enriched,
+        "reference_date": observed_global_ref,
+        "total_market_value": total_market_val,
+        "total_daily_pnl": total_daily_pnl,
+        "updated_symbol_count": updated_sym_cnt,
+        "total_symbol_count": len(enriched),
+        "market_breakdown": market_breakdown,
+    }
 
 
 def resolve_perspective(
@@ -325,36 +588,26 @@ def get_overview_kpi(db: Session, controller_id: str = "all") -> OverviewKpiOut:
     elif len(series) == 1:
         latest_date = str(series[0]["date"])
 
-    # NAV update freshness (accounts for T-1 lag on QDII / overseas off-exchange mutual funds)
+    # Unified holding-level daily P&L & market-separated NAV freshness (CN vs US)
     resolver = build_category_resolver(db)
-    sym_meta: dict[str, dict[str, Any]] = {}
-    unmapped_symbols: set[str] = set()
-    for h in holdings:
-        root_cat, leaf_cat = resolver["resolve_holding"](h.symbol, h.clean_symbol)
-        if root_cat is None:
-            unmapped_symbols.add(h.symbol)
-        cur_dt = sym_meta.get(h.symbol, {}).get("nav_date", "")
-        if h.symbol not in sym_meta or h.latest_price_date > cur_dt:
-            sym_meta[h.symbol] = {
-                "nav_date": h.latest_price_date,
-                "is_t1": _is_t1_lagged_mutual_fund(
-                    h.symbol,
-                    h.clean_symbol,
-                    h.name,
-                    h.currency,
-                    h.asset_sub_class,
-                    root_cat.name if root_cat else "",
-                    leaf_cat.name if leaf_cat else "",
-                ),
-            }
+    acc_map = {a.id: a for a in accounts}
+    snapshot = _build_holding_daily_pnl_snapshot(db, holdings, acc_map, resolver)
 
-    total_symbol_count = len(sym_meta)
-    ref_date = max((m["nav_date"] for m in sym_meta.values() if m["nav_date"]), default="")
-    nav_updated_count = sum(
-        1
-        for m in sym_meta.values()
-        if _evaluate_holding_nav_status(ref_date, m["nav_date"], m["is_t1"])[0]
-    )
+    unmapped_symbols: set[str] = {
+        e["symbol"] for e in snapshot["enriched"] if e["root_cat"] is None
+    }
+    total_symbol_count = snapshot["total_symbol_count"]
+    nav_updated_count = snapshot["updated_symbol_count"]
+    ref_date = snapshot["reference_date"]
+
+    # Prefer holding-level daily P&L when quotes exist so Overview matches Daily PnL Treemap
+    if snapshot["updated_symbol_count"] > 0 and snapshot["total_market_value"] > 0:
+        holding_daily_pnl = snapshot["total_daily_pnl"]
+        prev_net_worth = total_net_worth - holding_daily_pnl
+        latest_daily_pnl = holding_daily_pnl
+        latest_daily_return_pct = (
+            (holding_daily_pnl / prev_net_worth * 100.0) if prev_net_worth > 0 else 0.0
+        )
 
     return OverviewKpiOut(
         controller_id=ctrl_key,
@@ -374,6 +627,7 @@ def get_overview_kpi(db: Session, controller_id: str = "all") -> OverviewKpiOut:
         nav_freshness_label=f"{nav_updated_count}/{total_symbol_count}",
         unmapped_symbol_count=len(unmapped_symbols),
         account_count=len(accounts),
+        market_breakdown=snapshot["market_breakdown"],
     )
 
 
@@ -1048,7 +1302,7 @@ def get_daily_pnl_treemap(
     db: Session, controller_id: str = "all"
 ) -> DailyPnlTreemapOut:
     """
-    Build 2-level Daily PnL & NAV Freshness Treemap:
+    Build 2-level Daily PnL & NAV Freshness Treemap with CN/US market breakdown:
     Level 1 (Custom AssetCategory) -> Level 2 (Holding with daily_pnl_amount, daily_pnl_pct, nav_date, nav_status).
     """
     ctrl_key, _, accounts = resolve_perspective(db, controller_id)
@@ -1060,76 +1314,15 @@ def get_daily_pnl_treemap(
         else []
     )
 
-    merged_holdings: dict[str, dict[str, Any]] = {}
-    for h in holdings:
-        if h.value_in_base <= 0:
-            continue
-        if h.symbol not in merged_holdings:
-            merged_holdings[h.symbol] = {
-                "symbol": h.symbol,
-                "clean_symbol": h.clean_symbol,
-                "name": h.name,
-                "currency": h.currency,
-                "asset_sub_class": h.asset_sub_class,
-                "market_value": 0.0,
-                "latest_price_date": h.latest_price_date,
-                "accounts": set(),
-            }
-        m = merged_holdings[h.symbol]
-        m["market_value"] += h.value_in_base
-        if h.latest_price_date > m["latest_price_date"]:
-            m["latest_price_date"] = h.latest_price_date
-        if h.account_id in acc_map:
-            m["accounts"].add(acc_map[h.account_id].name)
-
-    quotes_map = fetch_latest_two_quotes_from_db(list(merged_holdings.keys()))
-
-    # Determine latest active market trading date across all held symbols
-    all_nav_dates: list[str] = []
-    for sym, m in merged_holdings.items():
-        q = quotes_map.get(sym)
-        dt = (q["latest_date"] if q and q.get("latest_date") else "") or m["latest_price_date"]
-        if dt:
-            all_nav_dates.append(dt)
-    reference_date = _clamp_to_weekday(max(all_nav_dates, default=""))
-
     resolver = build_category_resolver(db)
+    snapshot = _build_holding_daily_pnl_snapshot(db, holdings, acc_map, resolver)
+
     groups_bucket: dict[str, dict[str, Any]] = {}
+    total_market_val = snapshot["total_market_value"]
 
-    total_market_val = sum(m["market_value"] for m in merged_holdings.values())
-    total_daily_pnl = 0.0
-    updated_sym_cnt = 0
-
-    for sym, m in merged_holdings.items():
-        val = m["market_value"]
-        q = quotes_map.get(sym)
-        nav_date = (q["latest_date"] if q and q.get("latest_date") else "") or m["latest_price_date"]
-
-        root_cat, leaf_cat = resolver["resolve_holding"](sym, m["clean_symbol"])
-        is_t1_qdii = _is_t1_lagged_mutual_fund(
-            sym,
-            m["clean_symbol"],
-            m["name"],
-            m["currency"],
-            m["asset_sub_class"],
-            root_cat.name if root_cat else "",
-            leaf_cat.name if leaf_cat else "",
-        )
-        is_updated, expected_dt = _evaluate_holding_nav_status(reference_date, nav_date, is_t1_qdii)
-        nav_status = "updated" if is_updated else "pending"
-
-        daily_pnl_amt = 0.0
-        daily_pnl_pct = 0.0
-        if is_updated:
-            updated_sym_cnt += 1
-            if q and q["latest_price"] > 0 and q["prev_price"] > 0:
-                p1 = q["latest_price"]
-                p0 = q["prev_price"]
-                daily_pnl_pct = (p1 / p0 - 1.0) * 100.0
-                daily_pnl_amt = val * (p1 - p0) / p1
-
-        total_daily_pnl += daily_pnl_amt
-
+    for item in snapshot["enriched"]:
+        val = item["market_value"]
+        root_cat = item["root_cat"]
         if root_cat is not None:
             gkey = f"cat:{root_cat.id}"
             g_id = root_cat.id
@@ -1154,25 +1347,27 @@ def get_daily_pnl_treemap(
             }
         gb = groups_bucket[gkey]
         gb["market_value"] += val
-        gb["daily_pnl_amount"] += daily_pnl_amt
+        gb["daily_pnl_amount"] += item["daily_pnl_amount"]
         gb["total_count"] += 1
-        if is_updated:
+        if item["is_updated"]:
             gb["updated_count"] += 1
 
         gb["children"].append(
             DailyPnlTreemapLeafOut(
-                symbol=sym,
-                clean_symbol=m["clean_symbol"],
-                name=m["name"],
+                symbol=item["symbol"],
+                clean_symbol=item["clean_symbol"],
+                name=item["name"],
+                market=item["market"],
+                market_label=item["market_label"],
                 market_value=round(val, 2),
                 weight_pct=round((val / total_market_val * 100.0) if total_market_val > 0 else 0.0, 2),
-                daily_pnl_amount=round(daily_pnl_amt, 2),
-                daily_pnl_pct=round(daily_pnl_pct, 2),
-                nav_date=nav_date,
-                expected_nav_date=expected_dt,
-                is_t1_qdii=is_t1_qdii,
-                nav_status=nav_status,
-                accounts=sorted(m["accounts"]),
+                daily_pnl_amount=round(item["daily_pnl_amount"], 2),
+                daily_pnl_pct=round(item["daily_pnl_pct"], 2),
+                nav_date=item["nav_date"],
+                expected_nav_date=item["expected_nav_date"],
+                is_t1_qdii=item["is_t1_qdii"],
+                nav_status=item["nav_status"],
+                accounts=sorted(item["accounts"]),
             )
         )
 
@@ -1198,16 +1393,18 @@ def get_daily_pnl_treemap(
             )
         )
     groups_out.sort(key=lambda g: g.market_value, reverse=True)
-    total_sym_cnt = len(merged_holdings)
+    updated_sym_cnt = snapshot["updated_symbol_count"]
+    total_sym_cnt = snapshot["total_symbol_count"]
 
     return DailyPnlTreemapOut(
         controller_id=ctrl_key,
-        reference_date=reference_date,
+        reference_date=snapshot["reference_date"],
         total_market_value=round(total_market_val, 2),
-        total_daily_pnl_amount=round(total_daily_pnl, 2),
+        total_daily_pnl_amount=round(snapshot["total_daily_pnl"], 2),
         updated_symbol_count=updated_sym_cnt,
         total_symbol_count=total_sym_cnt,
         freshness_label=f"{updated_sym_cnt}/{total_sym_cnt}",
+        market_breakdown=snapshot["market_breakdown"],
         groups=groups_out,
     )
 

@@ -1,12 +1,15 @@
 import asyncio
 import json
+import logging
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from app.config import settings
+from app.database import SessionLocal
 from app.models.local import AccountMeta, HoldingCategoryMapping
 from app.models.mirror import GfAccount, GfActivity, GfDailySeries, GfHolding
 from app.schemas.analytics import SyncResultOut, SyncStatusOut
@@ -20,6 +23,23 @@ from app.services.ghostfolio_db import (
 )
 
 CURRENCY_CODES = {"CNY", "USD", "HKD", "EUR", "GBP", "JPY", "SGD", "AUD", "CAD", "CHF"}
+
+logger = logging.getLogger(__name__)
+
+_sync_locks: dict[int, asyncio.Lock] = {}
+_auto_sync_state: dict[str, Any] = {
+    "next_run_at": None,
+    "last_error": None,
+}
+
+
+def _get_loop_sync_lock() -> asyncio.Lock:
+    loop_id = id(asyncio.get_running_loop())
+    lock = _sync_locks.get(loop_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _sync_locks[loop_id] = lock
+    return lock
 
 
 def _to_float(val: Any, default: float = 0.0) -> float:
@@ -324,6 +344,7 @@ def get_sync_status(db: Session) -> SyncStatusOut:
     act_cnt = db.scalar(select(func.count()).select_from(GfActivity)) or 0
     pts_cnt = db.scalar(select(func.count()).select_from(GfDailySeries)) or 0
     unassigned_acc, unmapped_sym = count_unassigned_and_unmapped(db)
+    interval_min = max(5, int(settings.auto_sync_interval_minutes or 30))
     return SyncStatusOut(
         has_synced_data=acc_cnt > 0,
         last_synced_at=last_synced,
@@ -333,4 +354,75 @@ def get_sync_status(db: Session) -> SyncStatusOut:
         daily_points_count=pts_cnt,
         unassigned_account_count=unassigned_acc,
         unmapped_symbol_count=unmapped_sym,
+        auto_sync_enabled=bool(settings.auto_sync_enabled),
+        auto_sync_interval_minutes=interval_min,
+        next_auto_sync_at=_auto_sync_state.get("next_run_at"),
+        last_auto_sync_error=_auto_sync_state.get("last_error"),
     )
+
+
+async def _run_single_background_sync() -> None:
+    if not settings.ghostfolio_access_token or settings.ghostfolio_access_token == "CHANGE_ME_ACCESS_TOKEN":
+        return
+    lock = _get_loop_sync_lock()
+    if lock.locked():
+        return
+    async with lock:
+        db = SessionLocal()
+        try:
+            res = await sync_ghostfolio_to_sqlite(db)
+            _auto_sync_state["last_error"] = None
+            logger.info(
+                "Auto-sync completed in %dms (%d accounts, %d holdings)",
+                res.duration_ms,
+                res.accounts_synced,
+                res.holdings_synced,
+            )
+        except Exception as exc:
+            _auto_sync_state["last_error"] = str(exc)
+            logger.warning("Auto-sync failed: %s", exc)
+        finally:
+            db.close()
+
+
+async def run_auto_sync_loop(stop_event: asyncio.Event) -> None:
+    """Background periodic Ghostfolio sync loop managed by FastAPI lifespan."""
+    if not settings.auto_sync_enabled:
+        _auto_sync_state["next_run_at"] = None
+        return
+
+    interval_min = max(5, int(settings.auto_sync_interval_minutes or 30))
+    interval_sec = interval_min * 60
+
+    if settings.auto_sync_on_startup:
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=3.0)
+            return
+        except asyncio.TimeoutError:
+            pass
+
+        should_sync_now = True
+        db = SessionLocal()
+        try:
+            last_synced = db.scalar(select(func.max(GfAccount.synced_at)))
+            if last_synced is not None:
+                if last_synced.tzinfo is None:
+                    last_synced = last_synced.replace(tzinfo=timezone.utc)
+                age_sec = (datetime.now(timezone.utc) - last_synced).total_seconds()
+                if age_sec < min(900, interval_sec):
+                    should_sync_now = False
+        finally:
+            db.close()
+
+        if should_sync_now:
+            await _run_single_background_sync()
+
+    while not stop_event.is_set():
+        _auto_sync_state["next_run_at"] = datetime.now(timezone.utc) + timedelta(seconds=interval_sec)
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=interval_sec)
+            break
+        except asyncio.TimeoutError:
+            await _run_single_background_sync()
+
+    _auto_sync_state["next_run_at"] = None

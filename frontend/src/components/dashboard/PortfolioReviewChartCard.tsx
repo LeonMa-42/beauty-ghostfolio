@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type * as echarts from "echarts";
 import { analyticsApi } from "@/lib/api";
 import { useAppPreferences } from "@/contexts/AppPreferencesContext";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { EChartBox } from "@/components/charts/EChartBox";
 import {
   EDITORIAL_TOKENS,
@@ -38,6 +39,7 @@ function escapeHtml(raw: string): string {
 
 export function PortfolioReviewChartCard() {
   const { controllerId, semanticColors, dataVersion } = useAppPreferences();
+  const isMobile = useIsMobile();
 
   const [range, setRange] = useState<string>("1y");
   const [benchmark, setBenchmark] = useState<string>("000300.SH");
@@ -206,10 +208,16 @@ export function PortfolioReviewChartCard() {
         data: ["我的组合收益率", perfData?.benchmark_name || "对比基准", "水下回撤"],
       },
       // 上方主图约占 70% 视觉高度，下方水下回撤副图约占 30%
-      grid: [
-        { left: 48, right: 18, top: 36, height: "53%" },
-        { left: 48, right: 18, top: "71%", height: "22%" },
-      ],
+      // 手机端 Y 轴刻度内嵌，左右边距缩窄以最大化绘图宽度
+      grid: isMobile
+        ? [
+            { left: 8, right: 8, top: 38, height: "52%" },
+            { left: 8, right: 8, top: "71%", height: "21%" },
+          ]
+        : [
+            { left: 48, right: 18, top: 36, height: "53%" },
+            { left: 48, right: 18, top: "71%", height: "22%" },
+          ],
       xAxis: [
         {
           type: "category",
@@ -234,9 +242,14 @@ export function PortfolioReviewChartCard() {
           type: "value",
           gridIndex: 0,
           axisLabel: {
+            inside: isMobile,
+            margin: isMobile ? 4 : 8,
             formatter: "{value}%",
             color: EDITORIAL_TOKENS.textSecondary,
-            fontSize: 11,
+            fontSize: isMobile ? 10 : 11,
+            backgroundColor: isMobile ? "rgba(255,255,255,0.72)" : undefined,
+            borderRadius: isMobile ? 3 : undefined,
+            padding: isMobile ? [1, 3] : undefined,
           },
           splitLine: {
             lineStyle: { color: EDITORIAL_TOKENS.borderWarm, type: "dashed" },
@@ -248,9 +261,14 @@ export function PortfolioReviewChartCard() {
           max: 0,
           splitNumber: 2,
           axisLabel: {
+            inside: isMobile,
+            margin: isMobile ? 4 : 8,
             formatter: "{value}%",
             color: EDITORIAL_TOKENS.textSecondary,
             fontSize: 10,
+            backgroundColor: isMobile ? "rgba(255,255,255,0.72)" : undefined,
+            borderRadius: isMobile ? 3 : undefined,
+            padding: isMobile ? [1, 3] : undefined,
           },
           splitLine: {
             lineStyle: { color: EDITORIAL_TOKENS.borderWarm, type: "dashed" },
@@ -308,7 +326,7 @@ export function PortfolioReviewChartCard() {
         },
       ],
     };
-  }, [perfData, semanticColors]);
+  }, [perfData, semanticColors, isMobile]);
 
   const alpha = perfData?.alpha_pct ?? null;
 
@@ -400,7 +418,7 @@ export function PortfolioReviewChartCard() {
           当前视角下暂无历史净值序列数据
         </div>
       ) : (
-        <EChartBox option={option} height={440} />
+        <EChartBox option={option} height={isMobile ? 360 : 440} />
       )}
     </Card>
   );

@@ -22,6 +22,24 @@ class SyncStatusOut(BaseModel):
     daily_points_count: int
     unassigned_account_count: int
     unmapped_symbol_count: int
+    auto_sync_enabled: bool = True
+    auto_sync_interval_minutes: int = 30
+    next_auto_sync_at: datetime | None = None
+    last_auto_sync_error: str | None = None
+
+
+class MarketDailyPnlSummaryOut(BaseModel):
+    market: str  # 'cn' | 'us'
+    label: str  # '中国市场' | '美股市场'
+    short_label: str  # '国内' | '美股'
+    latest_date: str = ""
+    expected_date: str = ""
+    daily_pnl: float = 0.0
+    daily_pnl_pct: float = 0.0
+    market_value: float = 0.0
+    updated_count: int = 0
+    total_count: int = 0
+    schedule_hint: str = ""
 
 
 class OverviewKpiOut(BaseModel):
@@ -42,6 +60,7 @@ class OverviewKpiOut(BaseModel):
     nav_freshness_label: str
     unmapped_symbol_count: int
     account_count: int
+    market_breakdown: list[MarketDailyPnlSummaryOut] = Field(default_factory=list)
 
 
 class PerformancePointOut(BaseModel):
@@ -193,6 +212,8 @@ class DailyPnlTreemapLeafOut(BaseModel):
     symbol: str
     clean_symbol: str
     name: str
+    market: str = "cn"  # 'cn' | 'us'
+    market_label: str = "中国场外基金"
     market_value: float
     weight_pct: float
     daily_pnl_amount: float
@@ -225,6 +246,7 @@ class DailyPnlTreemapOut(BaseModel):
     updated_symbol_count: int
     total_symbol_count: int
     freshness_label: str
+    market_breakdown: list[MarketDailyPnlSummaryOut] = Field(default_factory=list)
     groups: list[DailyPnlTreemapGroupOut]
 
 

@@ -14,10 +14,19 @@ import {
 } from "lucide-react";
 import { categoriesApi, mappingsApi } from "@/lib/api";
 import { useAppPreferences } from "@/contexts/AppPreferencesContext";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { MORANDI_PALETTE } from "@/lib/echartsTheme";
 import { Badge, Switch } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import {
+  Drawer,
+  DrawerContent,
+  DrawerDescription,
+  DrawerHeader,
+  DrawerTitle,
+  ResponsiveDrawer,
+} from "@/components/ui/drawer";
 import { cn, formatMoney, formatPct } from "@/lib/utils";
 import type { CategoryNode, HoldingMappingItem } from "@/types/api";
 
@@ -32,6 +41,11 @@ export function CategoryMappingWorkbench({
 }: CategoryMappingWorkbenchProps) {
   const { controllerId, privacyMode, dataVersion, bumpDataVersion, reloadControllers } =
     useAppPreferences();
+  const isMobile = useIsMobile();
+
+  // 移动端点击持仓卡片弹出底部 Drawer 快速归类
+  const [mobileEditingHolding, setMobileEditingHolding] =
+    useState<HoldingMappingItem | null>(null);
 
   const [tree, setTree] = useState<CategoryNode[]>([]);
   const [holdings, setHoldings] = useState<HoldingMappingItem[]>([]);
@@ -357,7 +371,316 @@ export function CategoryMappingWorkbench({
         </div>
       </Card>
 
-      {/* 左树右表核心工作区 */}
+      {/* 核心工作区：移动端为“顶部横向分类胶囊 + 持仓卡片列表 + 底部快速归类 Drawer”；桌面端保持左树右表 */}
+      {isMobile ? (
+        <div className="space-y-3.5">
+          {/* 顶部横向滚动分类胶囊 */}
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5 -mx-0.5 px-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setUnmappedOnly(false);
+                setSelectedCatFilter(null);
+              }}
+              className={cn(
+                "shrink-0 px-3 py-1.5 rounded-full text-xs font-medium border cursor-pointer transition-colors",
+                !unmappedOnly && selectedCatFilter === null
+                  ? "bg-[#1C1917] text-[#FBF9F5] border-[#1C1917]"
+                  : "bg-[#FFFFFF] text-[#78716C] border-[#E6E2D8]"
+              )}
+            >
+              全部 ({totalSymbols})
+            </button>
+
+            {unmappedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setUnmappedOnly(false);
+                  setSelectedCatFilter("unmapped");
+                }}
+                className={cn(
+                  "shrink-0 px-3 py-1.5 rounded-full text-xs font-medium border cursor-pointer transition-colors tabular-nums",
+                  selectedCatFilter === "unmapped" || unmappedOnly
+                    ? "bg-[#C27D60] text-[#FFFFFF] border-[#C27D60]"
+                    : "bg-[#F7EFE1] text-[#8E6B32] border-[#E5D3B3]"
+                )}
+              >
+                待归类 ({unmappedCount})
+              </button>
+            )}
+
+            {tree.map((root) => {
+              const active =
+                !unmappedOnly &&
+                (selectedCatFilter === root.id ||
+                  root.children.some((c) => c.id === selectedCatFilter));
+              return (
+                <button
+                  key={root.id}
+                  type="button"
+                  onClick={() => {
+                    setUnmappedOnly(false);
+                    setSelectedCatFilter(
+                      selectedCatFilter === root.id ? null : root.id
+                    );
+                  }}
+                  className={cn(
+                    "shrink-0 px-3 py-1.5 rounded-full text-xs font-medium border cursor-pointer transition-colors inline-flex items-center gap-1.5 tabular-nums",
+                    active
+                      ? "bg-[#1C1917] text-[#FBF9F5] border-[#1C1917]"
+                      : "bg-[#FFFFFF] text-[#1C1917] border-[#E6E2D8]"
+                  )}
+                >
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: root.color }}
+                  />
+                  <span>{root.name}</span>
+                  <span className="opacity-70 text-[11px]">
+                    {root.actual_weight.toFixed(0)}%
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 移动端搜索框 */}
+          <div className="relative">
+            <Search className="w-4 h-4 text-[#78716C] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="搜索基金/股票名称、代码、账户..."
+              className="h-10 pl-9 pr-3 w-full rounded-xl bg-[#FFFFFF] border border-[#E6E2D8] text-xs text-[#1C1917] outline-none focus:border-[#5B7A68]"
+            />
+          </div>
+
+          {/* 移动端持仓卡片列表 */}
+          {loading && holdings.length === 0 ? (
+            <Card className="py-10 text-center text-xs text-[#78716C]">
+              正在加载持仓标的列表...
+            </Card>
+          ) : filteredHoldings.length === 0 ? (
+            <Card className="py-10 text-center text-xs text-[#78716C]">
+              {unmappedOnly
+                ? "当前视角下没有未归类的持仓标的"
+                : "未找到匹配的持仓标的"}
+            </Card>
+          ) : (
+            <div className="space-y-2.5">
+              {filteredHoldings.map((item) => {
+                const saveState = savingMap[item.symbol];
+                return (
+                  <button
+                    key={item.symbol}
+                    type="button"
+                    onClick={() => setMobileEditingHolding(item)}
+                    className="w-full text-left rounded-2xl border border-[#E6E2D8] bg-[#FFFFFF] p-4 space-y-2.5 active:bg-[#F5F2EB] transition-colors cursor-pointer block"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="font-medium text-sm text-[#1C1917] leading-snug truncate">
+                          {item.name}
+                        </div>
+                        <div className="text-[11px] text-[#78716C] tabular-nums mt-0.5">
+                          {item.clean_symbol} · {item.currency}
+                        </div>
+                      </div>
+                      <div className="text-right tabular-nums shrink-0">
+                        <div className="text-sm font-semibold text-[#1C1917]">
+                          {formatMoney(item.total_value_in_base, {
+                            privacy: privacyMode,
+                          })}
+                        </div>
+                        {saveState === "saved" && (
+                          <div className="text-[10px] text-[#5B7A68] inline-flex items-center gap-0.5 mt-0.5">
+                            <Check className="w-3 h-3" />
+                            已保存
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E6E2D8]/60">
+                      <div className="flex flex-wrap gap-1 min-w-0">
+                        {item.accounts.slice(0, 2).map((accName) => (
+                          <span
+                            key={accName}
+                            className="inline-block rounded-md bg-[#F5F2EB] border border-[#E6E2D8] px-2 py-0.5 text-[10px] text-[#78716C] truncate max-w-[110px]"
+                          >
+                            {accName}
+                          </span>
+                        ))}
+                        {item.accounts.length > 2 && (
+                          <span className="text-[10px] text-[#A8A29E] self-center">
+                            +{item.accounts.length - 2}
+                          </span>
+                        )}
+                      </div>
+
+                      <span
+                        className={cn(
+                          "shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border",
+                          item.is_mapped
+                            ? "bg-[#FBF9F5] border-[#E6E2D8] text-[#1C1917]"
+                            : "bg-[#F7EFE1] border-[#E5D3B3] text-[#8E6B32]"
+                        )}
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{
+                            backgroundColor: item.is_mapped
+                              ? item.category_color
+                              : "#D4B483",
+                          }}
+                        />
+                        <span>
+                          {item.is_mapped ? item.category_name : "点击归类"}
+                        </span>
+                        <ChevronRight className="w-3 h-3 text-[#A8A29E]" />
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* 移动端底部 Drawer 快速归类面板 */}
+          <Drawer
+            open={!!mobileEditingHolding}
+            onOpenChange={(open) => {
+              if (!open) setMobileEditingHolding(null);
+            }}
+          >
+            <DrawerContent>
+              {mobileEditingHolding && (
+                <>
+                  <DrawerHeader>
+                    <div className="min-w-0 text-left">
+                      <DrawerTitle className="truncate">
+                        {mobileEditingHolding.name}
+                      </DrawerTitle>
+                      <DrawerDescription className="tabular-nums">
+                        {mobileEditingHolding.clean_symbol} · 市值{" "}
+                        {formatMoney(mobileEditingHolding.total_value_in_base, {
+                          privacy: privacyMode,
+                        })}
+                      </DrawerDescription>
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      onClick={() => setMobileEditingHolding(null)}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      关闭
+                    </Button>
+                  </DrawerHeader>
+
+                  <div className="flex-1 overflow-y-auto p-4 space-y-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const sym = mobileEditingHolding.symbol;
+                        setMobileEditingHolding(null);
+                        handleSelectHoldingCategory(sym, "");
+                      }}
+                      className={cn(
+                        "w-full px-3.5 py-2.5 rounded-xl border text-left text-xs font-medium flex items-center justify-between cursor-pointer transition-colors",
+                        !mobileEditingHolding.is_mapped
+                          ? "bg-[#F7EFE1] border-[#E5D3B3] text-[#8E6B32]"
+                          : "bg-[#FFFFFF] border-[#E6E2D8] text-[#78716C]"
+                      )}
+                    >
+                      <span>— 设为待归类 —</span>
+                      {!mobileEditingHolding.is_mapped && (
+                        <Check className="w-4 h-4 text-[#8E6B32]" />
+                      )}
+                    </button>
+
+                    {tree.map((root) => (
+                      <div
+                        key={root.id}
+                        className="rounded-xl border border-[#E6E2D8] bg-[#FFFFFF] overflow-hidden"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const sym = mobileEditingHolding.symbol;
+                            setMobileEditingHolding(null);
+                            handleSelectHoldingCategory(sym, String(root.id));
+                          }}
+                          className={cn(
+                            "w-full px-3.5 py-2.5 text-left text-xs font-semibold flex items-center justify-between cursor-pointer border-0 transition-colors",
+                            mobileEditingHolding.category_id === root.id
+                              ? "bg-[#ECF2EE] text-[#1C1917]"
+                              : "bg-[#F5F2EB] text-[#1C1917]"
+                          )}
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: root.color }}
+                            />
+                            {root.name}（直接归入大类）
+                          </span>
+                          {mobileEditingHolding.category_id === root.id && (
+                            <Check className="w-4 h-4 text-[#5B7A68]" />
+                          )}
+                        </button>
+
+                        {root.children.length > 0 && (
+                          <div className="divide-y divide-[#E6E2D8]/60">
+                            {root.children.map((ch) => {
+                              const isCurrent =
+                                mobileEditingHolding.category_id === ch.id;
+                              return (
+                                <button
+                                  key={ch.id}
+                                  type="button"
+                                  onClick={() => {
+                                    const sym = mobileEditingHolding.symbol;
+                                    setMobileEditingHolding(null);
+                                    handleSelectHoldingCategory(
+                                      sym,
+                                      String(ch.id)
+                                    );
+                                  }}
+                                  className={cn(
+                                    "w-full pl-7 pr-3.5 py-2.5 text-left text-xs flex items-center justify-between cursor-pointer border-0 transition-colors",
+                                    isCurrent
+                                      ? "bg-[#ECF2EE]/70 font-medium text-[#1C1917]"
+                                      : "bg-[#FFFFFF] text-[#1C1917]"
+                                  )}
+                                >
+                                  <span className="inline-flex items-center gap-2">
+                                    <span
+                                      className="w-2 h-2 rounded-full shrink-0"
+                                      style={{ backgroundColor: ch.color }}
+                                    />
+                                    {ch.name}
+                                  </span>
+                                  {isCurrent && (
+                                    <Check className="w-4 h-4 text-[#5B7A68]" />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </DrawerContent>
+          </Drawer>
+        </div>
+      ) : (
+      /* 桌面端：左树右表核心工作区 */
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* 左侧：可折叠两级自定义分类树 */}
         <Card className="lg:col-span-5 space-y-4">
@@ -980,12 +1303,13 @@ export function CategoryMappingWorkbench({
           </div>
         </Card>
       </div>
+      )}
     </div>
   );
 }
 
 /**
- * 侧滑抽屉版底层资产分类映射台（支持在看板不离开当前上下文的情况下快速完成归类）
+ * 侧滑抽屉 / 移动端底部 Drawer 版底层资产分类映射台
  */
 export function MappingWorkbenchDrawer({
   open,
@@ -996,38 +1320,35 @@ export function MappingWorkbenchDrawer({
   onClose: () => void;
   initialCategoryFilterId?: number | "unmapped" | null;
 }) {
-  if (!open) return null;
-
   return (
-    <div
-      className="fixed inset-0 z-50 bg-[#1C1917]/30 backdrop-blur-[2px] flex justify-end"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+    <ResponsiveDrawer
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose();
       }}
+      desktopMaxWidthClass="max-w-[1160px]"
     >
-      <div className="w-full max-w-[1160px] h-full bg-[#FBF9F5] border-l border-[#E6E2D8] flex flex-col">
-        <div className="px-6 py-4 bg-[#FFFFFF] border-b border-[#E6E2D8] flex items-center justify-between gap-4">
-          <div>
-            <h2 className="font-editorial text-xl font-medium text-[#1C1917] m-0">
-              底层资产分类映射台
-            </h2>
-            <p className="text-xs text-[#78716C] mt-0.5 mb-0">
-              维护自定义两级分类树并指定各基金/股票的底层资产归属
-            </p>
-          </div>
-          <Button variant="outline" size="sm" onClick={onClose}>
-            <X className="w-3.5 h-3.5" />
-            关闭抽屉
-          </Button>
+      <div className="px-4 md:px-6 py-3.5 md:py-4 bg-[#FFFFFF] border-b border-[#E6E2D8] flex items-center justify-between gap-4 shrink-0">
+        <div>
+          <h2 className="font-editorial text-lg md:text-xl font-medium text-[#1C1917] m-0">
+            底层资产分类映射台
+          </h2>
+          <p className="text-xs text-[#78716C] mt-0.5 mb-0">
+            维护自定义两级分类树并指定各基金/股票的底层资产归属
+          </p>
         </div>
-
-        <div className="flex-1 overflow-y-auto p-6 [scrollbar-gutter:stable]">
-          <CategoryMappingWorkbench
-            initialCategoryFilterId={initialCategoryFilterId}
-            compactDrawerMode
-          />
-        </div>
+        <Button variant="outline" size="sm" onClick={onClose}>
+          <X className="w-3.5 h-3.5" />
+          关闭
+        </Button>
       </div>
-    </div>
+
+      <div className="flex-1 overflow-y-auto p-4 md:p-6 [scrollbar-gutter:stable]">
+        <CategoryMappingWorkbench
+          initialCategoryFilterId={initialCategoryFilterId}
+          compactDrawerMode
+        />
+      </div>
+    </ResponsiveDrawer>
   );
 }

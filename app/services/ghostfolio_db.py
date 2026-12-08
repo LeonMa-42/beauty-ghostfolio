@@ -214,45 +214,65 @@ def fetch_monthly_symbol_changes_from_db(symbols: list[str]) -> dict[tuple[int, 
 
 
 def fetch_latest_two_quotes_from_db(symbols: list[str]) -> dict[str, dict[str, Any]]:
-    """Return {symbol: {latest_date, latest_price, prev_date, prev_price}} from MarketData."""
+    """
+    Return {symbol: {latest_date, latest_price, prev_date, prev_price}} from MarketData.
+    Skips Ghostfolio pre-market INTRADAY placeholder rows whose price is merely a flat copy
+    of the previous CLOSE (which otherwise makes US daily P&L appear as 0.00).
+    """
     if not symbols:
         return {}
     placeholders = ", ".join(["%s"] * len(symbols))
     sql = f"""
-        SELECT symbol, date, "marketPrice" AS price, rn
+        SELECT symbol, date, "marketPrice" AS price, state::text AS state, rn
         FROM (
             SELECT
                 symbol,
                 date,
                 "marketPrice",
+                state,
                 ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY date DESC) AS rn
             FROM "MarketData"
             WHERE symbol IN ({placeholders})
               AND "marketPrice" > 0
               AND COALESCE("isCarriedForward", false) = false
         ) t
-        WHERE rn <= 2
+        WHERE rn <= 3
         ORDER BY symbol, rn ASC
     """
     try:
         with _get_pg_conn() as conn:
             cur = conn.cursor()
             cur.execute(sql, tuple(symbols))
-            out: dict[str, dict[str, Any]] = {}
+            grouped: dict[str, list[dict[str, Any]]] = {}
             for d in _fetchall_dicts(cur):
                 sym = str(d["symbol"])
                 dt = d["date"].isoformat()[:10] if d.get("date") is not None else ""
                 price = float(d.get("price") or 0.0)
-                entry = out.setdefault(
-                    sym,
-                    {"latest_date": "", "latest_price": 0.0, "prev_date": "", "prev_price": 0.0},
+                state = str(d.get("state") or "").upper()
+                grouped.setdefault(sym, []).append(
+                    {"date": dt, "price": price, "state": state}
                 )
-                if int(d["rn"]) == 1:
-                    entry["latest_date"] = dt
-                    entry["latest_price"] = price
-                elif int(d["rn"]) == 2:
-                    entry["prev_date"] = dt
-                    entry["prev_price"] = price
+
+            out: dict[str, dict[str, Any]] = {}
+            for sym, rows in grouped.items():
+                # If the newest row is a pre-market INTRADAY placeholder copying yesterday's CLOSE,
+                # drop it so we compare the actual latest CLOSE against the prior trading day's CLOSE.
+                if (
+                    len(rows) >= 3
+                    and rows[0]["state"] == "INTRADAY"
+                    and rows[1]["price"] > 0
+                    and abs(rows[0]["price"] - rows[1]["price"]) / rows[1]["price"] < 0.0001
+                ):
+                    rows = rows[1:]
+
+                latest = rows[0] if len(rows) >= 1 else None
+                prev = rows[1] if len(rows) >= 2 else None
+                out[sym] = {
+                    "latest_date": latest["date"] if latest else "",
+                    "latest_price": latest["price"] if latest else 0.0,
+                    "prev_date": prev["date"] if prev else "",
+                    "prev_price": prev["price"] if prev else 0.0,
+                }
             return out
     except Exception as exc:
         logger.warning("Failed to fetch latest two quotes from MarketData: %s", exc)

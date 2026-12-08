@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -8,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.database import init_db_and_seed
 from app.routers import analytics, categories, controllers, lookthrough, mappings, sync
+from app.services.sync_service import run_auto_sync_loop
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIST_DIR = BASE_DIR / "frontend" / "dist"
@@ -17,7 +19,17 @@ STATIC_DIR = BASE_DIR / "static"
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db_and_seed()
-    yield
+    stop_event = asyncio.Event()
+    sync_task = asyncio.create_task(run_auto_sync_loop(stop_event))
+    try:
+        yield
+    finally:
+        stop_event.set()
+        sync_task.cancel()
+        try:
+            await sync_task
+        except asyncio.CancelledError:
+            pass
 
 
 app = FastAPI(
@@ -72,3 +84,21 @@ async def root():
     if index_file.is_file():
         return FileResponse(str(index_file))
     return RedirectResponse(url="/docs")
+
+
+@app.get("/{file_path:path}", include_in_schema=False)
+async def serve_pwa_and_spa(file_path: str):
+    if file_path.startswith("api/"):
+        return RedirectResponse(url="/docs")
+    if FRONTEND_DIST_DIR.is_dir():
+        candidate = (FRONTEND_DIST_DIR / file_path).resolve()
+        try:
+            candidate.relative_to(FRONTEND_DIST_DIR.resolve())
+        except ValueError:
+            return RedirectResponse(url="/")
+        if candidate.is_file():
+            return FileResponse(str(candidate))
+        dist_index = FRONTEND_DIST_DIR / "index.html"
+        if dist_index.is_file():
+            return FileResponse(str(dist_index))
+    return RedirectResponse(url="/")

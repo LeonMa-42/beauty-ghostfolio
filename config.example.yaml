@@ -21,3 +21,6 @@ app:
   port: 8500
   sqlite_path: "./data/beauty_ghostfolio.db"
   debug: true
+  auto_sync_enabled: true
+  auto_sync_interval_minutes: 30
+  auto_sync_on_startup: true

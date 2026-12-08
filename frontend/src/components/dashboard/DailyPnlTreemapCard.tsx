@@ -15,6 +15,11 @@ import type {
 } from "@/types/api";
 
 type AreaSizingMode = "market_value" | "daily_pnl";
+type MarketFilter = "all" | "cn" | "us";
+
+function shortMd(isoDate: string): string {
+  return isoDate && isoDate.length >= 10 ? isoDate.slice(5, 10) : isoDate || "--";
+}
 
 /**
  * 莫兰迪红亏绿盈 + 暖灰待更新色板：
@@ -89,6 +94,7 @@ export function DailyPnlTreemapCard() {
   const { controllerId, privacyMode, dataVersion } = useAppPreferences();
 
   const [areaMode, setAreaMode] = useState<AreaSizingMode>("market_value");
+  const [marketFilter, setMarketFilter] = useState<MarketFilter>("all");
   const [focusedGroupName, setFocusedGroupName] = useState<string | null>(null);
   const [data, setData] = useState<DailyPnlTreemapData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -119,12 +125,37 @@ export function DailyPnlTreemapCard() {
   const totalCount = data?.total_symbol_count ?? 0;
   const pendingCount = Math.max(0, totalCount - updatedCount);
 
+  const marketFilteredGroups = useMemo<DailyPnlTreemapGroup[]>(() => {
+    const rawGroups = data?.groups || [];
+    if (marketFilter === "all") return rawGroups;
+    const out: DailyPnlTreemapGroup[] = [];
+    for (const g of rawGroups) {
+      const filteredChildren = g.children.filter(
+        (lf) => (lf.market || "cn") === marketFilter
+      );
+      if (filteredChildren.length === 0) continue;
+      const gVal = filteredChildren.reduce((s, c) => s + c.market_value, 0);
+      const gPnl = filteredChildren.reduce((s, c) => s + c.daily_pnl_amount, 0);
+      const prevVal = gVal - gPnl;
+      const gPct = prevVal > 0 ? (gPnl / prevVal) * 100 : 0;
+      out.push({
+        ...g,
+        market_value: gVal,
+        daily_pnl_amount: gPnl,
+        daily_pnl_pct: gPct,
+        updated_count: filteredChildren.filter((c) => c.nav_status === "updated").length,
+        total_count: filteredChildren.length,
+        children: filteredChildren,
+      });
+    }
+    return out;
+  }, [data, marketFilter]);
+
   const visibleGroups = useMemo<DailyPnlTreemapGroup[]>(() => {
-    const all = data?.groups || [];
-    if (!focusedGroupName) return all;
-    const matched = all.filter((g) => g.name === focusedGroupName);
-    return matched.length ? matched : all;
-  }, [data, focusedGroupName]);
+    if (!focusedGroupName) return marketFilteredGroups;
+    const matched = marketFilteredGroups.filter((g) => g.name === focusedGroupName);
+    return matched.length ? matched : marketFilteredGroups;
+  }, [marketFilteredGroups, focusedGroupName]);
 
   const option = useMemo<echarts.EChartsCoreOption>(() => {
     const allLeaves = visibleGroups.flatMap((g) => g.children);
@@ -312,13 +343,16 @@ export function DailyPnlTreemapCard() {
             const statusLabel = isPending
               ? `净值待更新（等待 ${lf.expected_nav_date || "最新日"}）`
               : lf.is_t1_qdii
-                ? "已更新（QDII T-1 最新）"
-                : "当日已更新";
+                ? "已更新（中国场外 QDII T-1 最新）"
+                : lf.market === "us"
+                  ? "已更新（美东最新收盘）"
+                  : "当日已更新";
+            const mktTag = lf.market_label || (lf.market === "us" ? "美股市场" : "中国市场");
 
             return `
               <div style="min-width:226px;">
                 <div style="font-size:11px;color:${EDITORIAL_TOKENS.textSecondary};margin-bottom:2px;">
-                  ${escapeHtml(d.parentGroupName || "")} · ${escapeHtml(lf.clean_symbol)}
+                  ${escapeHtml(mktTag)} · ${escapeHtml(d.parentGroupName || "")} · ${escapeHtml(lf.clean_symbol)}
                 </div>
                 <div style="font-weight:600;font-size:13px;color:${EDITORIAL_TOKENS.textPrimary};margin-bottom:8px;">
                   ${escapeHtml(lf.name)}
@@ -425,7 +459,8 @@ export function DailyPnlTreemapCard() {
     []
   );
 
-  const allGroups = data?.groups || [];
+  const allGroups = marketFilteredGroups;
+  const marketBreakdown = data?.market_breakdown || [];
 
   return (
     <Card>
@@ -433,15 +468,30 @@ export function DailyPnlTreemapCard() {
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
             <CardTitle>每日盈亏与净值状态树图</CardTitle>
-            {data?.reference_date && (
-              <span className="text-xs px-2.5 py-0.5 rounded-full bg-[#F5F2EB] border border-[#E6E2D8] text-[#78716C] tabular-nums">
-                基准日 {data.reference_date} · 已更新 {updatedCount} 只 / 待更新{" "}
-                {pendingCount} 只
-              </span>
+            {marketBreakdown.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {marketBreakdown.map((m) => (
+                  <span
+                    key={m.market}
+                    title={m.schedule_hint}
+                    className="text-xs px-2.5 py-0.5 rounded-full bg-[#F5F2EB] border border-[#E6E2D8] text-[#78716C] tabular-nums"
+                  >
+                    {m.short_label} {shortMd(m.latest_date)}
+                    {m.market === "us" ? "收盘" : ""} · 已更 {m.updated_count}/{m.total_count}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              data?.reference_date && (
+                <span className="text-xs px-2.5 py-0.5 rounded-full bg-[#F5F2EB] border border-[#E6E2D8] text-[#78716C] tabular-nums">
+                  基准日 {data.reference_date} · 已更新 {updatedCount} 只 / 待更新{" "}
+                  {pendingCount} 只
+                </span>
+              )
             )}
           </div>
           <CardDescription>
-            鼠尾草绿代表盈利，陶土砖红代表亏损，暖灰代表净值待更新（QDII 场外基金自动按 T-1 判定最新净值）
+            中国场外基金（含 QDII T-1）与美股分别按各自时区结算日判定更新状态 · 鼠尾草绿盈利、陶土砖红亏损、暖灰待更新
           </CardDescription>
         </div>
 
@@ -500,48 +550,81 @@ export function DailyPnlTreemapCard() {
         </div>
       </CardHeader>
 
-      {/* 可控大类聚焦胶囊条：放大查看小权重标的时一键切换，绝不迷失 */}
-      {allGroups.length > 1 && (
+      {/* 市场筛选胶囊（全部 / 中国市场 / 美股市场）+ 大类聚焦胶囊条 */}
+      {(marketBreakdown.length > 1 || allGroups.length > 1) && (
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setFocusedGroupName(null)}
-              className={cn(
-                "px-2.5 py-1 rounded-full text-xs font-medium cursor-pointer border transition-colors",
-                focusedGroupName === null
-                  ? "bg-[#1C1917] text-[#FBF9F5] border-[#1C1917]"
-                  : "bg-[#F5F2EB] text-[#78716C] border-[#E6E2D8] hover:text-[#1C1917]"
-              )}
-            >
-              全部大类全景
-            </button>
-            {allGroups.map((g) => (
-              <button
-                key={g.name}
-                type="button"
-                onClick={() =>
-                  setFocusedGroupName((prev) =>
-                    prev === g.name ? null : g.name
-                  )
-                }
-                className={cn(
-                  "px-2.5 py-1 rounded-full text-xs font-medium cursor-pointer border transition-colors inline-flex items-center gap-1.5 tabular-nums",
-                  focusedGroupName === g.name
-                    ? "bg-[#1C1917] text-[#FBF9F5] border-[#1C1917]"
-                    : "bg-[#FBF9F5] text-[#78716C] border-[#E6E2D8] hover:text-[#1C1917]"
-                )}
-              >
-                <span
-                  className="w-2 h-2 rounded-full"
-                  style={{ backgroundColor: g.color }}
-                />
-                <span>{g.name}</span>
-                <span className="opacity-75">
-                  ({g.updated_count}/{g.total_count})
-                </span>
-              </button>
-            ))}
+            {marketBreakdown.length > 1 && (
+              <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F5F2EB] border border-[#E6E2D8] mr-1">
+                {(
+                  [
+                    { key: "all", label: "全部市场" },
+                    { key: "cn", label: "中国市场" },
+                    { key: "us", label: "美股市场" },
+                  ] as const
+                ).map((mOpt) => (
+                  <button
+                    key={mOpt.key}
+                    type="button"
+                    onClick={() => {
+                      setMarketFilter(mOpt.key);
+                      setFocusedGroupName(null);
+                    }}
+                    className={cn(
+                      "px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer border-0 transition-colors",
+                      marketFilter === mOpt.key
+                        ? "bg-[#FFFFFF] text-[#1C1917]"
+                        : "bg-transparent text-[#78716C] hover:text-[#1C1917]"
+                    )}
+                  >
+                    {mOpt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {allGroups.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setFocusedGroupName(null)}
+                  className={cn(
+                    "px-2.5 py-1 rounded-full text-xs font-medium cursor-pointer border transition-colors",
+                    focusedGroupName === null
+                      ? "bg-[#1C1917] text-[#FBF9F5] border-[#1C1917]"
+                      : "bg-[#F5F2EB] text-[#78716C] border-[#E6E2D8] hover:text-[#1C1917]"
+                  )}
+                >
+                  全部大类全景
+                </button>
+                {allGroups.map((g) => (
+                  <button
+                    key={g.name}
+                    type="button"
+                    onClick={() =>
+                      setFocusedGroupName((prev) =>
+                        prev === g.name ? null : g.name
+                      )
+                    }
+                    className={cn(
+                      "px-2.5 py-1 rounded-full text-xs font-medium cursor-pointer border transition-colors inline-flex items-center gap-1.5 tabular-nums",
+                      focusedGroupName === g.name
+                        ? "bg-[#1C1917] text-[#FBF9F5] border-[#1C1917]"
+                        : "bg-[#FBF9F5] text-[#78716C] border-[#E6E2D8] hover:text-[#1C1917]"
+                    )}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-full"
+                      style={{ backgroundColor: g.color }}
+                    />
+                    <span>{g.name}</span>
+                    <span className="opacity-75">
+                      ({g.updated_count}/{g.total_count})
+                    </span>
+                  </button>
+                ))}
+              </>
+            )}
           </div>
 
           {focusedGroupName && (

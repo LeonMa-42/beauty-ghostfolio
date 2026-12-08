@@ -3,11 +3,13 @@ import type * as echarts from "echarts";
 import { BookOpen, Sparkles, X } from "lucide-react";
 import { analyticsApi } from "@/lib/api";
 import { useAppPreferences } from "@/contexts/AppPreferencesContext";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { EChartBox } from "@/components/charts/EChartBox";
 import { EDITORIAL_TOKENS, getReturnStepColor } from "@/lib/echartsTheme";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { ResponsiveDrawer } from "@/components/ui/drawer";
 import { formatMoney, formatPct } from "@/lib/utils";
 import type {
   HoldingActivityItem,
@@ -57,6 +59,7 @@ export function MonthlyReturnMatrixCard() {
     semanticColors,
     dataVersion,
   } = useAppPreferences();
+  const isMobile = useIsMobile();
 
   const [matrix, setMatrix] = useState<MonthlyMatrix | null>(null);
   const [loading, setLoading] = useState(true);
@@ -252,10 +255,10 @@ export function MonthlyReturnMatrixCard() {
         },
       },
       grid: {
-        left: 52,
-        right: 12,
+        left: isMobile ? 4 : 52,
+        right: isMobile ? 8 : 12,
         top: 34,
-        bottom: 12,
+        bottom: isMobile ? 8 : 12,
       },
       xAxis: {
         type: "category",
@@ -291,6 +294,7 @@ export function MonthlyReturnMatrixCard() {
         axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: {
+          show: !isMobile,
           color: EDITORIAL_TOKENS.textPrimary,
           fontWeight: 600,
           fontSize: 12,
@@ -315,7 +319,7 @@ export function MonthlyReturnMatrixCard() {
         },
       ],
     };
-  }, [rows, colorHabit, privacyMode, semanticColors]);
+  }, [rows, colorHabit, privacyMode, semanticColors, isMobile]);
 
   const handleCellClick = useMemo(
     () => ({
@@ -337,7 +341,9 @@ export function MonthlyReturnMatrixCard() {
     []
   );
 
-  const chartHeight = Math.max(150, rows.length * 48 + 52);
+  const chartHeight = isMobile
+    ? rows.length * 48 + 42
+    : Math.max(150, rows.length * 48 + 52);
 
   return (
     <>
@@ -375,6 +381,33 @@ export function MonthlyReturnMatrixCard() {
           <div className="h-[160px] flex items-center justify-center text-xs text-[#78716C]">
             当前视角下暂无月度收益记录
           </div>
+        ) : isMobile ? (
+          <div className="overflow-x-auto -mx-1 px-1">
+            <div className="relative flex min-w-[740px]">
+              {/* 移动端固定年份列：横向滑动时始终可见 */}
+              <div className="sticky left-0 z-10 w-[50px] shrink-0 bg-[#FFFFFF]/95 backdrop-blur-xs border-r border-[#E6E2D8]">
+                <div className="h-[34px] flex items-center justify-center text-[11px] font-medium text-[#78716C]">
+                  年份
+                </div>
+                {rows.map((r) => (
+                  <div
+                    key={r.year}
+                    className="h-[48px] flex items-center justify-center text-xs font-semibold text-[#1C1917] tabular-nums"
+                  >
+                    {r.year}
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex-1 min-w-[690px]">
+                <EChartBox
+                  option={option}
+                  height={chartHeight}
+                  onEvents={handleCellClick}
+                />
+              </div>
+            </div>
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <div className="min-w-[740px]">
@@ -388,19 +421,20 @@ export function MonthlyReturnMatrixCard() {
         )}
       </Card>
 
-      {/* 右侧月度交易复盘抽屉面板 */}
-      {reviewPeriod && (
-        <div
-          className="fixed inset-0 z-50 bg-[#1C1917]/30 backdrop-blur-[2px] flex justify-end"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setReviewPeriod(null);
-          }}
-        >
-          <div className="w-full max-w-[560px] h-full bg-[#FBF9F5] border-l border-[#E6E2D8] flex flex-col">
-            <div className="px-6 py-4 bg-[#FFFFFF] border-b border-[#E6E2D8] flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <BookOpen className="w-4 h-4 text-[#5B7A68]" />
-                <h3 className="font-editorial text-xl font-medium text-[#1C1917] m-0">
+      {/* 月度交易复盘抽屉面板（桌面右侧滑出 / 移动底部 Drawer） */}
+      <ResponsiveDrawer
+        open={!!reviewPeriod}
+        onOpenChange={(open) => {
+          if (!open) setReviewPeriod(null);
+        }}
+        desktopMaxWidthClass="max-w-[560px]"
+      >
+        {reviewPeriod && (
+          <>
+            <div className="px-4 md:px-6 py-3.5 md:py-4 bg-[#FFFFFF] border-b border-[#E6E2D8] flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <BookOpen className="w-4 h-4 text-[#5B7A68] shrink-0" />
+                <h3 className="font-editorial text-lg md:text-xl font-medium text-[#1C1917] m-0 truncate">
                   {reviewPeriod.month
                     ? `${reviewPeriod.year}年 ${reviewPeriod.month}月 · 复盘手账`
                     : `${reviewPeriod.year} 年度 · 复盘手账`}
@@ -416,7 +450,7 @@ export function MonthlyReturnMatrixCard() {
               </Button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6 space-y-5">
+            <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-4 md:space-y-5">
               {/* 当期表现概览卡 */}
               <div className="grid grid-cols-2 gap-4">
                 <div className="rounded-xl border border-[#E6E2D8] bg-[#FFFFFF] p-4">
@@ -540,9 +574,9 @@ export function MonthlyReturnMatrixCard() {
                 )}
               </div>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ResponsiveDrawer>
     </>
   );
 }
